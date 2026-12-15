@@ -927,6 +927,7 @@
                 } catch (err) {
                     console.warn('Initial room sync error:', err);
                     hasInitialCloudLoaded = true;
+                    showToast('クラウド同期の読み込みに失敗しました。再試行してください');
                 }
 
                 if (roomUnsubscribe) roomUnsubscribe();
@@ -955,6 +956,7 @@
                     (err) => {
                         console.warn('Room snapshot error:', err);
                         hasInitialCloudLoaded = true;
+                        showToast('クラウド同期の接続が不安定です');
                     }
                 );
             });
@@ -1045,14 +1047,14 @@
             if (Array.isArray(data.customPresets)) customPresets = data.customPresets;
 
             if (Array.isArray(data.history)) {
-                const recentlyClearedHistory = Date.now() - explicitClearHistoryAt < 4000;
+                const recentlyClearedHistory = Date.now() - explicitClearHistoryAt < 10000;
                 history = mergeLists && !recentlyClearedHistory
-                    ? mergeUniqueByIdOrKey(data.history, history, (h, i) => `${h.time || ''}|${h.text || ''}|${i}`, false)
+                    ? mergeUniqueByIdOrKey(data.history, history, (h, i) => h.id || `${h.time || ''}|${h.text || ''}|${i}`, false)
                     : data.history;
             }
 
             if (Array.isArray(data.boardPosts)) {
-                const recentlyClearedBoard = Date.now() - explicitClearBoardAt < 4000;
+                const recentlyClearedBoard = Date.now() - explicitClearBoardAt < 10000;
                 boardPosts = mergeLists && !recentlyClearedBoard
                     ? mergeUniqueByIdOrKey(data.boardPosts, boardPosts, (p, i) => p.id || `${p.author || ''}|${p.time || ''}|${p.text || ''}|${i}`, false)
                     : data.boardPosts;
@@ -1094,6 +1096,7 @@
                             saveDebounceTimer = setTimeout(() => {
                                 if (!currentRoomId || !currentUser || !db || !hasInitialCloudLoaded) return;
                                 const latestSnapshot = buildStateSnapshot();
+                                if (isSnapshotMeaningfullyEmpty(latestSnapshot)) return;
                                 const sig = computeSnapshotSignature(latestSnapshot);
                                 if (sig === lastRemoteSnapshotSignature) return;
                                 lastRemoteSnapshotSignature = sig;
@@ -1104,6 +1107,7 @@
                                     updatedBy: currentUser.uid
                                 }, { merge: true }).catch((err) => {
                                     console.warn('Cloud sync write error:', err);
+                                    showToast('クラウドへの保存に失敗しました');
                                 });
                             }, 250);
                         }
