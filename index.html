@@ -52,7 +52,7 @@
             width: 8px;
             height: 8px;
             z-index: 60;
-            pointer-events-none: none;
+            pointer-events: none;
             animation: confettiFall linear forwards;
         }
         @keyframes confettiFall {
@@ -482,12 +482,12 @@
         // =========================================================================
         const MANUAL_FIREBASE_CONFIG = {
             apiKey: "AIzaSyAkYM6xVH054dIgEhqt679GImCUDZrHbGA",
-    authDomain: "lu-retto-226d4.firebaseapp.com",
-    projectId: "lu-retto-226d4",
-    storageBucket: "lu-retto-226d4.firebasestorage.app",
-    messagingSenderId: "30246700440",
-    appId: "1:30246700440:web:f6645bd2952187223217ed",
-    measurementId: "G-FYPGNDWQMD"
+            authDomain: "lu-retto-226d4.firebaseapp.com",
+            projectId: "lu-retto-226d4",
+            storageBucket: "lu-retto-226d4.firebasestorage.app",
+            messagingSenderId: "30246700440",
+            appId: "1:30246700440:web:f6645bd2952187223217ed",
+            measurementId: "G-FYPGNDWQMD"
         };
 
         // =========================
@@ -503,6 +503,11 @@
         let authReadyPromise = null;
         let roomUnsubscribe = null;
         let isCloudSyncAvailable = false;
+        let hasInitialCloudLoaded = false;
+        let lastRemoteSnapshotSignature = '';
+        let saveDebounceTimer = null;
+        let explicitClearBoardAt = 0;
+        let explicitClearHistoryAt = 0;
 
         function resolveFirebaseConfig() {
             if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -578,6 +583,48 @@
         function getSharedRoomDocRef(roomId) {
             if (!db) return null;
             return doc(db, 'artifacts', appId, 'public', 'data', 'roulette_rooms', roomId);
+        }
+
+        function computeSnapshotSignature(snap) {
+            try {
+                return JSON.stringify({
+                    items: snap.items,
+                    stage2Items: snap.stage2Items,
+                    stage2ByStage1: snap.stage2ByStage1,
+                    selectedStage2BranchKey: snap.selectedStage2BranchKey,
+                    isTwoStageMode: snap.isTwoStageMode,
+                    customPresets: snap.customPresets,
+                    history: snap.history,
+                    boardPosts: snap.boardPosts,
+                    autoRemoveWinner: snap.autoRemoveWinner
+                });
+            } catch (e) {
+                return '';
+            }
+        }
+
+        function isSnapshotMeaningfullyEmpty(snap) {
+            if (!snap || typeof snap !== 'object') return true;
+            const hasPosts = Array.isArray(snap.boardPosts) && snap.boardPosts.length > 0;
+            const hasHistory = Array.isArray(snap.history) && snap.history.length > 0;
+            const hasPresets = Array.isArray(snap.customPresets) && snap.customPresets.length > 0;
+            const hasItems = Array.isArray(snap.items) && snap.items.length > 0;
+            return !hasPosts && !hasHistory && !hasPresets && !hasItems;
+        }
+
+        function mergeUniqueByIdOrKey(remoteList, localList, keyFn, allowEmptyFromLocal = false) {
+            const rArr = Array.isArray(remoteList) ? remoteList : [];
+            const lArr = Array.isArray(localList) ? localList : [];
+            if (allowEmptyFromLocal && lArr.length === 0) return [];
+            const map = new Map();
+            [...lArr, ...rArr].forEach((entry, index) => {
+                if (!entry) return;
+                const k = keyFn(entry, index);
+                if (!map.has(k)) {
+                    map.set(k, entry);
+                }
+            });
+            return Array.from(map.values()).slice(0, 50);
         }
 
         const DEFAULT_COLORS = [
@@ -801,19 +848,23 @@
                 roomUnsubscribe();
                 roomUnsubscribe = null;
             }
+            if (saveDebounceTimer) {
+                clearTimeout(saveDebounceTimer);
+                saveDebounceTimer = null;
+            }
 
             currentRoomId = cleanId;
+            hasInitialCloudLoaded = false;
+            lastRemoteSnapshotSignature = '';
+            explicitClearBoardAt = 0;
+            explicitClearHistoryAt = 0;
+
             try {
                 window.history.replaceState(null, '', '#room=' + encodeURIComponent(cleanId));
             } catch (e) {
                 window.location.hash = 'room=' + encodeURIComponent(cleanId);
             }
 
-            const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
-            const localSnapshot = buildStateSnapshot();
-            if (!localStorage.getItem(roomStorageKey)) {
-                localStorage.setItem(roomStorageKey, JSON.stringify(localSnapshot));
-            }
             loadAppData();
 
             if ('BroadcastChannel' in window) {
@@ -831,32 +882,51 @@
                 };
             }
 
-            // 他端末とのリアルタイム同期（クラウド購読）
+            // 他端末とのリアルタイム同期（クラウド購読：まず読み込み完了を優先）
             ensureFirebaseAuth().then(async (user) => {
-                if (!user || !db || currentRoomId !== cleanId) return;
+                if (currentRoomId !== cleanId) return;
+                if (!user || !db) {
+                    hasInitialCloudLoaded = true;
+                    return;
+                }
                 const roomRef = getSharedRoomDocRef(cleanId);
-                if (!roomRef) return;
+                if (!roomRef) {
+                    hasInitialCloudLoaded = true;
+                    return;
+                }
 
                 try {
                     const snap = await getDoc(roomRef);
+                    if (currentRoomId !== cleanId) return;
                     if (snap.exists() && snap.data() && snap.data().snapshot) {
+                        const remoteSnap = snap.data().snapshot;
+                        lastRemoteSnapshotSignature = computeSnapshotSignature(remoteSnap);
                         isApplyingRemoteUpdate = true;
                         try {
-                            applyStateSnapshot(snap.data().snapshot);
+                            applyStateSnapshot(remoteSnap, { mergeLists: true });
+                            const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
+                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
                             refreshAllUI();
                         } finally {
                             isApplyingRemoteUpdate = false;
                         }
+                        hasInitialCloudLoaded = true;
                     } else {
-                        await setDoc(roomRef, {
-                            roomId: cleanId,
-                            snapshot: buildStateSnapshot(),
-                            updatedAt: Date.now(),
-                            updatedBy: user.uid
-                        }, { merge: true });
+                        hasInitialCloudLoaded = true;
+                        const currentSnap = buildStateSnapshot();
+                        if (!isSnapshotMeaningfullyEmpty(currentSnap)) {
+                            lastRemoteSnapshotSignature = computeSnapshotSignature(currentSnap);
+                            await setDoc(roomRef, {
+                                roomId: cleanId,
+                                snapshot: currentSnap,
+                                updatedAt: Date.now(),
+                                updatedBy: user.uid
+                            }, { merge: true });
+                        }
                     }
                 } catch (err) {
                     console.warn('Initial room sync error:', err);
+                    hasInitialCloudLoaded = true;
                 }
 
                 if (roomUnsubscribe) roomUnsubscribe();
@@ -866,12 +936,17 @@
                         if (!docSnap.exists() || currentRoomId !== cleanId) return;
                         const remoteData = docSnap.data();
                         if (!remoteData || !remoteData.snapshot) return;
-                        if (remoteData.updatedBy === currentUser?.uid && Date.now() - (remoteData.updatedAt || 0) < 1200) {
+                        const sig = computeSnapshotSignature(remoteData.snapshot);
+                        if (remoteData.updatedBy === currentUser?.uid && sig === lastRemoteSnapshotSignature) {
                             return;
                         }
+                        lastRemoteSnapshotSignature = sig;
+                        hasInitialCloudLoaded = true;
                         isApplyingRemoteUpdate = true;
                         try {
-                            applyStateSnapshot(remoteData.snapshot);
+                            applyStateSnapshot(remoteData.snapshot, { mergeLists: true });
+                            const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
+                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
                             refreshAllUI();
                         } finally {
                             isApplyingRemoteUpdate = false;
@@ -879,6 +954,7 @@
                     },
                     (err) => {
                         console.warn('Room snapshot error:', err);
+                        hasInitialCloudLoaded = true;
                     }
                 );
             });
@@ -957,16 +1033,31 @@
             };
         }
 
-        function applyStateSnapshot(data) {
+        function applyStateSnapshot(data, options = {}) {
             if (!data || typeof data !== 'object') return;
+            const mergeLists = Boolean(options.mergeLists);
+
             if (Array.isArray(data.items) && data.items.length > 0) items = data.items;
             if (Array.isArray(data.stage2Items) && data.stage2Items.length > 0) stage2Items = data.stage2Items;
             if (data.stage2ByStage1 && typeof data.stage2ByStage1 === 'object') stage2ByStage1 = data.stage2ByStage1;
             if (typeof data.selectedStage2BranchKey === 'string') selectedStage2BranchKey = data.selectedStage2BranchKey;
             if (typeof data.isTwoStageMode === 'boolean') isTwoStageMode = data.isTwoStageMode;
             if (Array.isArray(data.customPresets)) customPresets = data.customPresets;
-            if (Array.isArray(data.history)) history = data.history;
-            if (Array.isArray(data.boardPosts)) boardPosts = data.boardPosts;
+
+            if (Array.isArray(data.history)) {
+                const recentlyClearedHistory = Date.now() - explicitClearHistoryAt < 4000;
+                history = mergeLists && !recentlyClearedHistory
+                    ? mergeUniqueByIdOrKey(data.history, history, (h, i) => `${h.time || ''}|${h.text || ''}|${i}`, false)
+                    : data.history;
+            }
+
+            if (Array.isArray(data.boardPosts)) {
+                const recentlyClearedBoard = Date.now() - explicitClearBoardAt < 4000;
+                boardPosts = mergeLists && !recentlyClearedBoard
+                    ? mergeUniqueByIdOrKey(data.boardPosts, boardPosts, (p, i) => p.id || `${p.author || ''}|${p.time || ''}|${p.text || ''}|${i}`, false)
+                    : data.boardPosts;
+            }
+
             if (typeof data.soundEnabled === 'boolean') soundEnabled = data.soundEnabled;
             if (typeof data.autoRemoveWinner === 'boolean') autoRemoveWinner = data.autoRemoveWinner;
             if (typeof data.isEditorCollapsed === 'boolean') isEditorCollapsed = data.isEditorCollapsed;
@@ -991,17 +1082,30 @@
                             payload: snapshot
                         });
                     }
+                    if (!hasInitialCloudLoaded) {
+                        return;
+                    }
                     if (currentUser && db) {
                         const roomRef = getSharedRoomDocRef(currentRoomId);
                         if (roomRef) {
-                            setDoc(roomRef, {
-                                roomId: currentRoomId,
-                                snapshot,
-                                updatedAt: Date.now(),
-                                updatedBy: currentUser.uid
-                            }, { merge: true }).catch((err) => {
-                                console.warn('Cloud sync write error:', err);
-                            });
+                            if (saveDebounceTimer) {
+                                clearTimeout(saveDebounceTimer);
+                            }
+                            saveDebounceTimer = setTimeout(() => {
+                                if (!currentRoomId || !currentUser || !db || !hasInitialCloudLoaded) return;
+                                const latestSnapshot = buildStateSnapshot();
+                                const sig = computeSnapshotSignature(latestSnapshot);
+                                if (sig === lastRemoteSnapshotSignature) return;
+                                lastRemoteSnapshotSignature = sig;
+                                setDoc(roomRef, {
+                                    roomId: currentRoomId,
+                                    snapshot: latestSnapshot,
+                                    updatedAt: Date.now(),
+                                    updatedBy: currentUser.uid
+                                }, { merge: true }).catch((err) => {
+                                    console.warn('Cloud sync write error:', err);
+                                });
+                            }, 250);
                         }
                     }
                 }
@@ -1034,6 +1138,12 @@
         // =========================
         function leaveSharedRoom() {
             currentRoomId = null;
+            hasInitialCloudLoaded = false;
+            lastRemoteSnapshotSignature = '';
+            if (saveDebounceTimer) {
+                clearTimeout(saveDebounceTimer);
+                saveDebounceTimer = null;
+            }
             if (syncChannel) {
                 syncChannel.close();
                 syncChannel = null;
@@ -1328,6 +1438,7 @@
                 closeWinnerModalBtn.textContent = '閉じる';
 
                 history.unshift({
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     text: combinedText,
                     color: winner.color || '#f9a8d4',
                     time: timeStr
@@ -1347,6 +1458,7 @@
                 closeWinnerModalBtn.textContent = '閉じる';
 
                 history.unshift({
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     text: winner.text,
                     color: winner.color || '#f9a8d4',
                     time: timeStr
@@ -1847,6 +1959,7 @@
         closeHistoryBottomBtn.addEventListener('click', () => historyModal.classList.add('hidden'));
         clearHistoryBtn.addEventListener('click', () => {
             history = [];
+            explicitClearHistoryAt = Date.now();
             updateHistoryUI();
             saveAppData();
         });
@@ -1860,7 +1973,7 @@
             const timeStr = `${now.getMonth() + 1}/${now.getDate()} ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
 
             boardPosts.unshift({
-                id: String(Date.now()),
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                 author,
                 text,
                 time: timeStr
@@ -1876,6 +1989,7 @@
         clearBoardBtn.addEventListener('click', () => {
             if (boardPosts.length === 0) return;
             boardPosts = [];
+            explicitClearBoardAt = Date.now();
             renderBoardPosts();
             saveAppData();
             showToast('掲示板の投稿を消去しました');
@@ -1964,6 +2078,8 @@
             customPresets = [];
             history = [];
             boardPosts = [];
+            explicitClearBoardAt = Date.now();
+            explicitClearHistoryAt = Date.now();
             soundEnabled = true;
             autoRemoveWinner = false;
             isEditorCollapsed = true;
