@@ -21,7 +21,6 @@
         };
     </script>
     <style>
-        /* ベース背景とフォント設定（クリーン＆ニュートラルなモダンUI） */
         body {
             font-family: 'Inter', 'Noto Sans JP', sans-serif;
             background-color: #f4f6f9;
@@ -32,7 +31,6 @@
             -webkit-font-smoothing: antialiased;
         }
 
-        /* 針の ticks アニメーション */
         @keyframes pointerBounce {
             0%, 100% { transform: translateX(-50%) rotate(0deg); }
             50% { transform: translateX(-50%) rotate(-15deg); }
@@ -41,7 +39,6 @@
             animation: pointerBounce 0.12s ease-out;
         }
 
-        /* モーダル登場アニメーション */
         @keyframes popIn {
             0% { opacity: 0; transform: scale(0.94) translateY(8px); }
             100% { opacity: 1; transform: scale(1) translateY(0); }
@@ -50,13 +47,12 @@
             animation: popIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
         }
 
-        /* 紙吹雪 */
         .confetti {
             position: fixed;
             width: 8px;
             height: 8px;
             z-index: 60;
-            pointer-events: none;
+            pointer-events-none: none;
             animation: confettiFall linear forwards;
         }
         @keyframes confettiFall {
@@ -64,7 +60,6 @@
             100% { transform: translateY(100vh) rotate(720deg); opacity: 0; }
         }
 
-        /* スクロールバー */
         ::-webkit-scrollbar {
             width: 6px;
             height: 6px;
@@ -146,7 +141,7 @@
         <div id="sharedRoomBanner" class="hidden bg-slate-900 text-white text-xs py-1.5 px-4 border-t border-slate-800">
             <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 truncate">
-                    <span class="font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">共有中</span>
+                    <span id="syncModeBadge" class="font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded">共有中</span>
                     <span class="truncate text-slate-300">ルーム: <strong id="bannerRoomId" class="font-mono text-white"></strong></span>
                 </div>
                 <div class="flex items-center gap-3 shrink-0">
@@ -193,16 +188,16 @@
                 </button>
             </div>
 
-            <!-- 下部操作ボタン -->
-            <div class="w-full max-w-[330px] mt-3 sm:mt-4 flex flex-col gap-2">
+            <!-- 下部スピン操作エリア -->
+            <div class="w-full mt-3.5 flex flex-col gap-2">
                 <button id="spinBtn" type="button"
-                    class="w-full py-2.5 sm:py-3 px-5 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-sm shadow-sm transition-all cursor-pointer tracking-wide">
+                    class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.99] text-white font-bold text-sm tracking-wide shadow-xs transition-all cursor-pointer">
                     ルーレットを回す
                 </button>
 
-                <div id="twoStageResetRow" class="flex items-center justify-between gap-2 text-xs px-1 pt-0.5">
-                    <span id="currentStageLabel" class="font-medium text-slate-500">現在の盤面: 第1段階</span>
-                    <button id="resetTwoStageFlowBtn" type="button" class="text-sky-700 hover:text-sky-800 hover:underline font-semibold cursor-pointer">
+                <div id="twoStageResetRow" class="flex items-center justify-between text-xs text-slate-500 px-1 pt-0.5">
+                    <span id="currentStageLabel" class="font-medium truncate">現在の盤面: 第1段階</span>
+                    <button id="resetTwoStageFlowBtn" type="button" class="text-sky-700 hover:text-sky-900 font-semibold underline shrink-0 cursor-pointer">
                         1回目からやり直す
                     </button>
                 </div>
@@ -212,7 +207,7 @@
         <!-- 右カラム：ひとこと掲示板＆折りたたみ式項目エディタ -->
         <section class="lg:col-span-6 flex flex-col gap-3.5 sm:gap-5">
 
-            <!-- 軽いひとこと掲示板（スマホでもルーレットと並べて収まりやすいコンパクト設計） -->
+            <!-- 軽いひとこと掲示板 -->
             <div class="order-1 lg:order-2 bg-white rounded-2xl p-4 sm:p-5 shadow-panel border border-slate-200/90 flex flex-col">
                 <div class="flex items-center justify-between mb-2.5">
                     <div class="flex items-center gap-2">
@@ -408,18 +403,24 @@
                 <button id="closeShareModalBtn" type="button" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2 cursor-pointer">✕</button>
             </div>
             <p class="text-xs text-slate-600 leading-relaxed mb-4">
-                ルームを作成してURLを送ると、開いた相手とルーレットの項目・履歴・掲示板をリアルタイムで共有できます。
+                ルームを作成してURLを送ると、別のスマホやPCなど他端末ともルーレットの項目・履歴・掲示板をリアルタイムで共有できます。
             </p>
+
+            <div id="cloudStatusNotice" class="mb-3 px-3 py-2 rounded-lg text-xs font-medium bg-slate-100 text-slate-700">
+                同期状態を確認中...
+            </div>
 
             <button id="createRoomBtn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm mb-4 cursor-pointer">
                 新しい共有ルームを作る
             </button>
 
-            <div id="roomActiveBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3.5 mb-4">
-                <div class="text-[11px] font-semibold text-slate-500 mb-1">現在のルームID</div>
-                <div id="modalRoomIdText" class="font-mono font-bold text-sm text-slate-900 mb-2.5"></div>
-                <div class="flex gap-2">
-                    <input id="shareUrlInput" type="text" readonly class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700">
+            <div id="roomActiveBox" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3.5 mb-4 space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                    <span class="font-semibold text-slate-600">接続中のルームID</span>
+                    <span id="modalRoomIdText" class="font-mono font-bold text-slate-900"></span>
+                </div>
+                <div class="flex gap-1.5">
+                    <input id="shareUrlInput" type="text" readonly class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono text-slate-700">
                     <button id="copyShareUrlBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0 cursor-pointer">
                         コピー
                     </button>
@@ -427,10 +428,10 @@
             </div>
 
             <div class="pt-3 border-t border-slate-200">
-                <label class="block text-xs font-semibold text-slate-700 mb-1.5">ルームIDを入力して参加</label>
+                <label for="joinRoomIdInput" class="block text-xs font-semibold text-slate-700 mb-1.5">既存のルームIDで参加</label>
                 <div class="flex gap-2">
-                    <input id="joinRoomIdInput" type="text" placeholder="例：room-abc123" class="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white text-slate-800 focus:outline-none focus:border-slate-900">
-                    <button id="joinRoomBtn" type="button" class="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-900 border border-slate-200 text-xs font-semibold shrink-0 cursor-pointer">
+                    <input id="joinRoomIdInput" type="text" placeholder="例: room-abc123" class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono focus:outline-none focus:border-slate-900">
+                    <button id="joinRoomBtn" type="button" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-xs shrink-0 cursor-pointer">
                         参加
                     </button>
                 </div>
@@ -446,19 +447,17 @@
                 <button id="closeDataModalBtn" type="button" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2 cursor-pointer">✕</button>
             </div>
             <p class="text-xs text-slate-600 leading-relaxed mb-4">
-                項目・マイリスト・履歴・掲示板のデータをJSONファイルとして書き出し・復元できます。
+                現在の項目・分岐リスト・マイリスト・掲示板のデータをJSONファイルとして保存したり、ファイルから復元したりできます。
             </p>
 
-            <div class="flex flex-col gap-2.5 mb-5">
-                <button id="exportJsonBtn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold text-xs sm:text-sm text-left flex items-center justify-between cursor-pointer">
-                    <span>📤 バックアップファイル (.json) を保存</span>
-                    <span class="text-xs text-slate-400">書き出し</span>
+            <div class="flex flex-col gap-2.5 mb-4">
+                <button id="exportJsonBtn" type="button" class="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs sm:text-sm cursor-pointer">
+                    バックアップファイル (.json) を保存
                 </button>
 
-                <label class="w-full py-2.5 px-4 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 font-semibold text-xs sm:text-sm flex items-center justify-between cursor-pointer">
-                    <span>📥 バックアップファイル (.json) から復元</span>
-                    <span class="text-xs text-slate-400">読み込み</span>
-                    <input type="file" id="importJsonInput" accept="application/json,.json" class="hidden">
+                <label class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs sm:text-sm text-center cursor-pointer transition-colors">
+                    バックアップファイル (.json) から復元
+                    <input id="importJsonInput" type="file" accept=".json,application/json" class="hidden">
                 </label>
             </div>
 
@@ -471,11 +470,114 @@
         </div>
     </div>
 
-    <script>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // =========================================================================
+        // 【GitHub Pages用 Firebase 設定エリア】
+        // ご自身のFirebaseプロジェクトの firebaseConfig の値を下に貼り付けると、
+        // GitHub Pages上でもスマホ・PC間でリアルタイム共有が有効になります。
+        // =========================================================================
+        const MANUAL_FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAkYM6xVH054dIgEhqt679GImCUDZrHbGA",
+            authDomain: "lu-retto-226d4.firebaseapp.com",
+            projectId: "lu-retto-226d4",
+            storageBucket: "lu-retto-226d4.firebasestorage.app",
+            messagingSenderId: "30246700440",
+            appId: "1:30246700440:web:f6645bd2952187223217ed"
+        };
+
         // =========================
         // 定数・初期データ（すっきり見やすいモダンカラー）
         // =========================
         const STORAGE_KEY = 'custom_roulette_app_v4_clean';
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'public-roulette-app';
+
+        let firebaseApp = null;
+        let auth = null;
+        let db = null;
+        let currentUser = null;
+        let authReadyPromise = null;
+        let roomUnsubscribe = null;
+        let isCloudSyncAvailable = false;
+
+        function resolveFirebaseConfig() {
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                try {
+                    const parsed = typeof __firebase_config === 'string'
+                        ? JSON.parse(__firebase_config)
+                        : __firebase_config;
+                    if (parsed && parsed.apiKey) return parsed;
+                } catch (e) {}
+            }
+            if (MANUAL_FIREBASE_CONFIG && MANUAL_FIREBASE_CONFIG.apiKey && MANUAL_FIREBASE_CONFIG.projectId) {
+                return MANUAL_FIREBASE_CONFIG;
+            }
+            return null;
+        }
+
+        function updateCloudStatusUI() {
+            const notice = document.getElementById('cloudStatusNotice');
+            const badge = document.getElementById('syncModeBadge');
+            if (isCloudSyncAvailable) {
+                if (notice) {
+                    notice.className = 'mb-3 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
+                    notice.textContent = 'クラウドリアルタイム同期：有効（スマホ・PC間で即時共有されます）';
+                }
+                if (badge) {
+                    badge.textContent = 'リアルタイム共有中';
+                }
+            } else {
+                if (notice) {
+                    notice.className = 'mb-3 px-3 py-2 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200';
+                    notice.textContent = 'ローカル同期モード：他端末と同期するにはFirebase設定キーをHTMLに貼り付けてください。';
+                }
+                if (badge) {
+                    badge.textContent = 'ローカル共有中';
+                }
+            }
+        }
+
+        function ensureFirebaseAuth() {
+            if (authReadyPromise) return authReadyPromise;
+            authReadyPromise = (async () => {
+                try {
+                    const firebaseConfig = resolveFirebaseConfig();
+                    if (!firebaseConfig) {
+                        isCloudSyncAvailable = false;
+                        updateCloudStatusUI();
+                        return null;
+                    }
+
+                    firebaseApp = initializeApp(firebaseConfig);
+                    auth = getAuth(firebaseApp);
+                    db = getFirestore(firebaseApp);
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    currentUser = auth.currentUser;
+                    isCloudSyncAvailable = Boolean(currentUser && db);
+                    updateCloudStatusUI();
+                    return currentUser;
+                } catch (e) {
+                    console.warn('Cloud sync initialization skipped:', e);
+                    isCloudSyncAvailable = false;
+                    updateCloudStatusUI();
+                    return null;
+                }
+            })();
+            return authReadyPromise;
+        }
+
+        function getSharedRoomDocRef(roomId) {
+            if (!db) return null;
+            return doc(db, 'artifacts', appId, 'public', 'data', 'roulette_rooms', roomId);
+        }
 
         const DEFAULT_COLORS = [
             '#38bdf8', '#818cf8', '#34d399', '#fbbf24',
@@ -694,6 +796,10 @@
                 syncChannel.close();
                 syncChannel = null;
             }
+            if (roomUnsubscribe) {
+                roomUnsubscribe();
+                roomUnsubscribe = null;
+            }
 
             currentRoomId = cleanId;
             try {
@@ -703,8 +809,9 @@
             }
 
             const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
+            const localSnapshot = buildStateSnapshot();
             if (!localStorage.getItem(roomStorageKey)) {
-                localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
+                localStorage.setItem(roomStorageKey, JSON.stringify(localSnapshot));
             }
             loadAppData();
 
@@ -722,6 +829,58 @@
                     }
                 };
             }
+
+            // 他端末とのリアルタイム同期（クラウド購読）
+            ensureFirebaseAuth().then(async (user) => {
+                if (!user || !db || currentRoomId !== cleanId) return;
+                const roomRef = getSharedRoomDocRef(cleanId);
+                if (!roomRef) return;
+
+                try {
+                    const snap = await getDoc(roomRef);
+                    if (snap.exists() && snap.data() && snap.data().snapshot) {
+                        isApplyingRemoteUpdate = true;
+                        try {
+                            applyStateSnapshot(snap.data().snapshot);
+                            refreshAllUI();
+                        } finally {
+                            isApplyingRemoteUpdate = false;
+                        }
+                    } else {
+                        await setDoc(roomRef, {
+                            roomId: cleanId,
+                            snapshot: buildStateSnapshot(),
+                            updatedAt: Date.now(),
+                            updatedBy: user.uid
+                        }, { merge: true });
+                    }
+                } catch (err) {
+                    console.warn('Initial room sync error:', err);
+                }
+
+                if (roomUnsubscribe) roomUnsubscribe();
+                roomUnsubscribe = onSnapshot(
+                    roomRef,
+                    (docSnap) => {
+                        if (!docSnap.exists() || currentRoomId !== cleanId) return;
+                        const remoteData = docSnap.data();
+                        if (!remoteData || !remoteData.snapshot) return;
+                        if (remoteData.updatedBy === currentUser?.uid && Date.now() - (remoteData.updatedAt || 0) < 1200) {
+                            return;
+                        }
+                        isApplyingRemoteUpdate = true;
+                        try {
+                            applyStateSnapshot(remoteData.snapshot);
+                            refreshAllUI();
+                        } finally {
+                            isApplyingRemoteUpdate = false;
+                        }
+                    },
+                    (err) => {
+                        console.warn('Room snapshot error:', err);
+                    }
+                );
+            });
 
             updateRoomBannerUI();
             refreshAllUI();
@@ -819,16 +978,31 @@
                 localStorage.setItem(storageKey, JSON.stringify(snapshot));
 
                 saveStatusText.innerHTML = `
-                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-300 inline-block"></span>
-                    <span>${currentRoomId ? 'ルーム同期中' : '自動保存'}</span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block"></span>
+                    <span>${currentRoomId ? (isCloudSyncAvailable ? 'リアルタイム共有・同期中' : 'ルーム共有中（ローカル）') : '自動保存'}</span>
                 `;
 
-                if (broadcast && currentRoomId && syncChannel && !isApplyingRemoteUpdate) {
-                    syncChannel.postMessage({
-                        type: 'STATE_SYNC',
-                        roomId: currentRoomId,
-                        payload: snapshot
-                    });
+                if (broadcast && currentRoomId && !isApplyingRemoteUpdate) {
+                    if (syncChannel) {
+                        syncChannel.postMessage({
+                            type: 'STATE_SYNC',
+                            roomId: currentRoomId,
+                            payload: snapshot
+                        });
+                    }
+                    if (currentUser && db) {
+                        const roomRef = getSharedRoomDocRef(currentRoomId);
+                        if (roomRef) {
+                            setDoc(roomRef, {
+                                roomId: currentRoomId,
+                                snapshot,
+                                updatedAt: Date.now(),
+                                updatedBy: currentUser.uid
+                            }, { merge: true }).catch((err) => {
+                                console.warn('Cloud sync write error:', err);
+                            });
+                        }
+                    }
                 }
             } catch (e) {}
         }
@@ -863,6 +1037,10 @@
                 syncChannel.close();
                 syncChannel = null;
             }
+            if (roomUnsubscribe) {
+                roomUnsubscribe();
+                roomUnsubscribe = null;
+            }
             try {
                 window.history.replaceState(null, '', window.location.pathname + window.location.search);
             } catch (e) {
@@ -875,6 +1053,7 @@
         }
 
         function updateRoomBannerUI() {
+            updateCloudStatusUI();
             if (currentRoomId) {
                 sharedRoomBanner.classList.remove('hidden');
                 bannerRoomId.textContent = currentRoomId;
@@ -1798,7 +1977,6 @@
         // 初期化
         // =========================
         window.addEventListener('DOMContentLoaded', () => {
-            // 起動時はモーダル・トーストともに必ず非表示から開始
             winnerModal.classList.add('hidden');
             historyModal.classList.add('hidden');
             shareModal.classList.add('hidden');
@@ -1809,8 +1987,9 @@
             }
 
             loadAppData();
-            // 起動時は常に項目エディタを折りたたんだ状態にする
             isEditorCollapsed = true;
+
+            ensureFirebaseAuth();
 
             const hashMatch = window.location.hash.match(/^#room=(.+)$/);
             if (hashMatch && hashMatch[1]) {
