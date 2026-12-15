@@ -504,8 +504,14 @@
         // 定数・初期データ（すっきり見やすいモダンカラー）
         // =========================
         // アプリのバージョン（更新時はここだけ変えれば画面表示も変わります）
-        const APP_VERSION = 'v2026.12.16-1';
-        const STORAGE_KEY = 'custom_roulette_app_v4_clean';
+        const APP_VERSION = 'v2026.12.16-2';
+        // データの世代。旧バージョンと保存先を分けるための番号です。
+        // 世代を上げると、旧バージョンの端末とは同期しなくなります。
+        const SCHEMA_VERSION = 2;
+        const STORAGE_KEY = 'custom_roulette_app_v5_clean';
+        const LEGACY_STORAGE_KEY = 'custom_roulette_app_v4_clean';
+        const ROOM_COLLECTION = 'roulette_rooms_v2';
+        const LEGACY_ROOM_COLLECTION = 'roulette_rooms';
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'public-roulette-app';
 
         let firebaseApp = null;
@@ -595,7 +601,8 @@
                             getDoc: firestoreMod.getDoc,
                             setDoc: firestoreMod.setDoc,
                             updateDoc: firestoreMod.updateDoc,
-                            onSnapshot: firestoreMod.onSnapshot
+                            onSnapshot: firestoreMod.onSnapshot,
+                            runTransaction: firestoreMod.runTransaction
                         };
                     }
 
@@ -632,7 +639,61 @@
 
         function getSharedRoomDocRef(roomId) {
             if (!db || !fb) return null;
-            return fb.doc(db, 'artifacts', appId, 'public', 'data', 'roulette_rooms', roomId);
+            return fb.doc(db, 'artifacts', appId, 'public', 'data', ROOM_COLLECTION, roomId);
+        }
+
+        // 旧バージョンの保存先（移行の読み取り専用。ここへは二度と書き込まない）
+        function getLegacyRoomDocRef(roomId) {
+            if (!db || !fb) return null;
+            return fb.doc(db, 'artifacts', appId, 'public', 'data', LEGACY_ROOM_COLLECTION, roomId);
+        }
+
+        // 旧スナップショットから共有項目だけを取り出す
+        // （旧形式に混ざっている音などの個人設定は持ち込まない）
+        function pickCloudSnapshotFields(snapshot) {
+            const picked = {};
+            if (snapshot && typeof snapshot === 'object') {
+                CLOUD_SNAPSHOT_FIELDS.forEach((field) => {
+                    if (Object.prototype.hasOwnProperty.call(snapshot, field)) {
+                        picked[field] = deepClone(snapshot[field]);
+                    }
+                });
+            }
+            return picked;
+        }
+
+        // 新しい保存先にルームが無ければ、旧保存先から一度だけ取り込んで作る。
+        // 戻り値: 'exists'（新保存先にある）/ 'migrated'（取り込んだ）/ 'not-found'（どちらにも無い）
+        // 取り込みは一度きりで、その後に旧保存先が変わっても二度と取り込まない。
+        async function ensureRoomMigrated(roomRef, legacyRoomRef, roomId, user) {
+            const buildMigratedDoc = (legacyData) => ({
+                roomId,
+                snapshot: pickCloudSnapshotFields(legacyData && legacyData.snapshot),
+                appVersion: APP_VERSION,
+                schemaVersion: SCHEMA_VERSION,
+                migratedFrom: LEGACY_ROOM_COLLECTION,
+                migratedAt: Date.now(),
+                updatedAt: Date.now(),
+                updatedBy: user.uid,
+                updatedByClient: clientId
+            });
+            if (fb && typeof fb.runTransaction === 'function') {
+                // 同時に複数の端末が移行しても、取り込みが一度で済むようにする
+                return fb.runTransaction(db, async (tx) => {
+                    const existing = await tx.get(roomRef);
+                    if (existing.exists()) return 'exists';
+                    const legacy = await tx.get(legacyRoomRef);
+                    if (!legacy.exists()) return 'not-found';
+                    tx.set(roomRef, buildMigratedDoc(legacy.data()));
+                    return 'migrated';
+                });
+            }
+            const existing = await fb.getDoc(roomRef);
+            if (existing.exists()) return 'exists';
+            const legacy = await fb.getDoc(legacyRoomRef);
+            if (!legacy.exists()) return 'not-found';
+            await fb.setDoc(roomRef, buildMigratedDoc(legacy.data()));
+            return 'migrated';
         }
 
         // クラウドで共有する項目（音・編集エリアの開閉・編集中の分岐は個人設定なので含めない）
@@ -930,7 +991,7 @@
         const toastEl = document.getElementById('toast');
         let toastTimer = null;
 
-        function showToast(message) {
+        function showToast(message, durationMs = 2400) {
             if (!toastEl) return;
             toastEl.textContent = message;
             toastEl.classList.remove('opacity-0', 'pointer-events-none');
@@ -941,7 +1002,51 @@
             toastTimer = setTimeout(() => {
                 toastEl.classList.remove('opacity-100');
                 toastEl.classList.add('opacity-0', 'pointer-events-none');
-            }, 2400);
+            }, durationMs);
+        }
+
+        // ===== 新しいバージョンの確認（キャッシュ対策） =====
+        // 自分のHTMLをキャッシュなしで取り直し、今より新しい版が出ていたら知らせる。
+        // 自動では再読み込みしない（入力中の内容を消さないため）。失敗したら黙って無視する。
+        let newerVersionNotified = false;
+        let lastVersionCheckAt = 0;
+
+        function compareAppVersions(a, b) {
+            const parse = (v) => {
+                const m = String(v || '').match(/^v(\d+)\.(\d+)\.(\d+)-(\d+)$/);
+                return m ? m.slice(1).map(Number) : null;
+            };
+            const pa = parse(a);
+            const pb = parse(b);
+            if (!pa || !pb) return 0;
+            for (let i = 0; i < pa.length; i++) {
+                if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+            }
+            return 0;
+        }
+
+        async function checkForNewerVersion() {
+            if (newerVersionNotified) return;
+            if (!/^https?:$/.test(window.location.protocol)) return;
+            lastVersionCheckAt = Date.now();
+            try {
+                const url = new URL(window.location.pathname, window.location.origin);
+                url.searchParams.set('__version_check', String(Date.now()));
+                const response = await fetch(url.toString(), { cache: 'no-store', credentials: 'same-origin' });
+                if (!response || !response.ok) return;
+                const html = await response.text();
+                const match = html.match(/APP_VERSION\s*=\s*'([^']+)'/);
+                if (!match) return;
+                if (compareAppVersions(match[1], APP_VERSION) > 0) {
+                    newerVersionNotified = true;
+                    if (appVersionText) {
+                        appVersionText.textContent = `${APP_VERSION}（新しいバージョンがあります。再読み込みしてください）`;
+                    }
+                    showToast(`新しいバージョン（${match[1]}）があります。再読み込みしてください`, 10000);
+                }
+            } catch (e) {
+                // 取得できないときは何もしない
+            }
         }
 
         function isValidRoomId(roomId) {
@@ -1033,16 +1138,34 @@
                 roomRef = getSharedRoomDocRef(cleanId);
                 if (roomRef) {
                     try {
-                        const existing = await fb.getDoc(roomRef);
-                        if (attempt !== connectAttempt) return false;
-                        if (mode === 'join' && !existing.exists()) {
-                            showToast(`ルーム「${cleanId}」が見つかりませんでした`);
-                            return false;
-                        }
-                        if (mode === 'create' && existing.exists()) {
-                            // IDがぶつかったら別のIDで作り直す
-                            const retryId = 'room-' + Math.random().toString(36).substring(2, 8);
-                            return connectRoom(retryId, options);
+                        if (mode === 'join') {
+                            // 新しい保存先に無く旧保存先にあるルームは、一度だけ取り込む。
+                            // どちらにも無ければ「見つかりませんでした」（勝手に作らない）。
+                            const legacyRoomRef = getLegacyRoomDocRef(cleanId);
+                            const migration = await ensureRoomMigrated(roomRef, legacyRoomRef, cleanId, user);
+                            if (attempt !== connectAttempt) return false;
+                            if (migration === 'not-found') {
+                                showToast(`ルーム「${cleanId}」が見つかりませんでした`);
+                                return false;
+                            }
+                        } else {
+                            const existing = await fb.getDoc(roomRef);
+                            if (attempt !== connectAttempt) return false;
+                            let idTaken = existing.exists();
+                            if (!idTaken) {
+                                // 旧保存先にあるIDともぶつからないようにする
+                                const legacyRoomRef = getLegacyRoomDocRef(cleanId);
+                                if (legacyRoomRef) {
+                                    const legacyExisting = await fb.getDoc(legacyRoomRef);
+                                    if (attempt !== connectAttempt) return false;
+                                    idTaken = legacyExisting.exists();
+                                }
+                            }
+                            if (idTaken) {
+                                // IDがぶつかったら別のIDで作り直す
+                                const retryId = 'room-' + Math.random().toString(36).substring(2, 8);
+                                return connectRoom(retryId, options);
+                            }
                         }
                     } catch (err) {
                         console.warn('Room check error:', err);
@@ -1082,10 +1205,12 @@
             }
 
             if ('BroadcastChannel' in window) {
-                syncChannel = new BroadcastChannel(`roulette_room_${cleanId}`);
+                syncChannel = new BroadcastChannel(`roulette_room_v${SCHEMA_VERSION}_${cleanId}`);
                 syncChannel.onmessage = (event) => {
                     const msg = event.data;
                     if (!msg || msg.type !== 'STATE_SYNC' || msg.roomId !== currentRoomId) return;
+                    // 旧バージョンのタブからの同期は受け付けない
+                    if (msg.schemaVersion !== SCHEMA_VERSION) return;
                     if (msg.clientId === clientId) return;
                     // 初期読み込みが終わるまでは、別タブの状態で上書きしない
                     if (!hasInitialCloudLoaded) return;
@@ -1142,6 +1267,8 @@
                                 await fb.setDoc(roomRef, {
                                     roomId: cleanId,
                                     snapshot: seedSnapshot,
+                                    appVersion: APP_VERSION,
+                                    schemaVersion: SCHEMA_VERSION,
                                     updatedAt: Date.now(),
                                     updatedBy: user.uid,
                                     updatedByClient: clientId
@@ -1254,6 +1381,8 @@
         // =========================
         function buildStateSnapshot() {
             return {
+                appVersion: APP_VERSION,
+                schemaVersion: SCHEMA_VERSION,
                 items,
                 stage2Items,
                 stage2ByStage1,
@@ -1389,6 +1518,8 @@
                     // ドット記法で項目ごとに置き換える（分岐マップの削除も伝わる）
                     const payload = {
                         roomId,
+                        appVersion: APP_VERSION,
+                        schemaVersion: SCHEMA_VERSION,
                         updatedAt: Date.now(),
                         updatedBy: currentUser.uid,
                         updatedByClient: clientId
@@ -1403,6 +1534,8 @@
                             await fb.setDoc(roomRef, {
                                 roomId,
                                 snapshot,
+                                appVersion: APP_VERSION,
+                                schemaVersion: SCHEMA_VERSION,
                                 updatedAt: Date.now(),
                                 updatedBy: currentUser.uid,
                                 updatedByClient: clientId
@@ -1416,6 +1549,8 @@
                     await fb.setDoc(roomRef, {
                         roomId,
                         snapshot,
+                        appVersion: APP_VERSION,
+                        schemaVersion: SCHEMA_VERSION,
                         updatedAt: Date.now(),
                         updatedBy: currentUser.uid,
                         updatedByClient: clientId
@@ -1467,6 +1602,8 @@
                             type: 'STATE_SYNC',
                             roomId: currentRoomId,
                             clientId,
+                            appVersion: APP_VERSION,
+                            schemaVersion: SCHEMA_VERSION,
                             payload: buildCloudSnapshot()
                         });
                     }
@@ -1481,8 +1618,21 @@
             try {
                 const storageKey = currentRoomId ? `${STORAGE_KEY}_room_${currentRoomId}` : STORAGE_KEY;
                 const raw = localStorage.getItem(storageKey);
-                if (!raw) return false;
-                applyStateSnapshot(JSON.parse(raw));
+                if (raw) {
+                    applyStateSnapshot(JSON.parse(raw));
+                    return true;
+                }
+                // 新しい保存先にまだ何も無い場合だけ、旧バージョンの保存を一度だけ引き継ぐ。
+                // 引き継いだ内容は新しいキーへ写すので、次からは旧キーを見ない
+                // （旧バージョンのタブが後から書き換えても、こちらには入ってこない）。
+                // ルームの場合はクラウドの内容が届けばそちらで上書きされる下地にすぎない。
+                const legacyKey = currentRoomId ? `${LEGACY_STORAGE_KEY}_room_${currentRoomId}` : LEGACY_STORAGE_KEY;
+                const legacyRaw = localStorage.getItem(legacyKey);
+                if (!legacyRaw) return false;
+                applyStateSnapshot(JSON.parse(legacyRaw));
+                try {
+                    localStorage.setItem(storageKey, JSON.stringify(buildStateSnapshot()));
+                } catch (e) {}
                 return true;
             } catch (e) {
                 return false;
@@ -2602,6 +2752,9 @@
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {
                 flushCloudWrite();
+            } else if (Date.now() - lastVersionCheckAt > 5 * 60 * 1000) {
+                // タブに戻ってきたときも、間隔が空いていれば新しい版を確認する
+                checkForNewerVersion();
             }
         });
 
@@ -2638,6 +2791,10 @@
             }
 
             updateEditorCollapseUI();
+
+            // 新しいバージョンが出ていないか確認する（起動時＋10分ごと）
+            checkForNewerVersion();
+            setInterval(checkForNewerVersion, 10 * 60 * 1000);
 
             if (typeof ResizeObserver !== 'undefined' && wheelContainer) {
                 const ro = new ResizeObserver(() => {
