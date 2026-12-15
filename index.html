@@ -197,9 +197,14 @@
 
                 <div id="twoStageResetRow" class="flex items-center justify-between text-xs text-slate-500 px-1 pt-0.5">
                     <span id="currentStageLabel" class="font-medium truncate">現在の盤面: 第1段階</span>
-                    <button id="resetTwoStageFlowBtn" type="button" class="text-sky-700 hover:text-sky-900 font-semibold underline shrink-0 cursor-pointer">
-                        1回目からやり直す
-                    </button>
+                    <span class="flex items-center gap-3 shrink-0">
+                        <button id="goStage2Btn" type="button" class="hidden text-sky-700 hover:text-sky-900 font-semibold underline cursor-pointer">
+                            2回目へ進む
+                        </button>
+                        <button id="resetTwoStageFlowBtn" type="button" class="text-sky-700 hover:text-sky-900 font-semibold underline cursor-pointer">
+                            1回目からやり直す
+                        </button>
+                    </span>
                 </div>
             </div>
         </section>
@@ -349,6 +354,11 @@
         </section>
     </main>
 
+    <!-- バージョン表示 -->
+    <footer class="w-full pb-4 text-center">
+        <span id="appVersionText" class="text-[11px] text-slate-400 font-medium"></span>
+    </footer>
+
     <!-- 当選発表モーダル -->
     <div id="winnerModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-2xs flex items-center justify-center p-4">
         <div class="pop-in bg-white rounded-2xl max-w-md w-full p-6 text-center shadow-xl border border-slate-200">
@@ -471,9 +481,9 @@
     </div>
 
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        // Firebaseは動的に読み込む（読み込みに失敗してもローカル機能は動くようにするため）。
+        // 読み込んだモジュールは ensureFirebaseAuth() の中で fb にまとめる。
+        let fb = null;
 
         // =========================================================================
         // 【GitHub Pages用 Firebase 設定エリア】
@@ -493,6 +503,8 @@
         // =========================
         // 定数・初期データ（すっきり見やすいモダンカラー）
         // =========================
+        // アプリのバージョン（更新時はここだけ変えれば画面表示も変わります）
+        const APP_VERSION = 'v2026.12.16-1';
         const STORAGE_KEY = 'custom_roulette_app_v4_clean';
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'public-roulette-app';
 
@@ -504,10 +516,19 @@
         let roomUnsubscribe = null;
         let isCloudSyncAvailable = false;
         let hasInitialCloudLoaded = false;
+        let isRoomConfirmed = false;
         let lastRemoteSnapshotSignature = '';
+        let lastSyncedCloudSnapshot = null;
         let saveDebounceTimer = null;
-        let explicitClearBoardAt = 0;
-        let explicitClearHistoryAt = 0;
+        let saveFirstPendingAt = 0;
+        let cloudWriteInFlight = false;
+        let cloudWritePending = false;
+        let connectGeneration = 0;
+        let connectAttempt = 0;
+        let cloudErrorCode = '';
+        let pendingItemsRender = false;
+        let spinningItems = null;
+        const clientId = Math.random().toString(36).slice(2, 10);
 
         function resolveFirebaseConfig() {
             if (typeof __firebase_config !== 'undefined' && __firebase_config) {
@@ -527,18 +548,19 @@
         function updateCloudStatusUI() {
             const notice = document.getElementById('cloudStatusNotice');
             const badge = document.getElementById('syncModeBadge');
+            const errorSuffix = cloudErrorCode ? `（エラー: ${cloudErrorCode}）` : '';
             if (isCloudSyncAvailable) {
                 if (notice) {
                     notice.className = 'mb-3 px-3 py-2 rounded-lg text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200';
-                    notice.textContent = 'クラウドリアルタイム同期：有効（スマホ・PC間で即時共有されます）';
+                    notice.textContent = 'クラウドリアルタイム同期：有効（スマホ・PC間で即時共有されます）' + errorSuffix;
                 }
                 if (badge) {
-                    badge.textContent = 'リアルタイム共有中';
+                    badge.textContent = (currentRoomId && !isRoomConfirmed) ? '接続中...' : 'リアルタイム共有中';
                 }
             } else {
                 if (notice) {
                     notice.className = 'mb-3 px-3 py-2 rounded-lg text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200';
-                    notice.textContent = 'ローカル同期モード：他端末と同期するにはFirebase設定キーをHTMLに貼り付けてください。';
+                    notice.textContent = 'ローカル同期モード：他端末と同期するにはFirebase設定キーをHTMLに貼り付けてください。' + errorSuffix;
                 }
                 if (badge) {
                     badge.textContent = 'ローカル共有中';
@@ -557,22 +579,50 @@
                         return null;
                     }
 
-                    firebaseApp = initializeApp(firebaseConfig);
-                    auth = getAuth(firebaseApp);
-                    db = getFirestore(firebaseApp);
+                    if (!fb) {
+                        const [appMod, authMod, firestoreMod] = await Promise.all([
+                            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"),
+                            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"),
+                            import("https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js")
+                        ]);
+                        fb = {
+                            initializeApp: appMod.initializeApp,
+                            getAuth: authMod.getAuth,
+                            signInAnonymously: authMod.signInAnonymously,
+                            signInWithCustomToken: authMod.signInWithCustomToken,
+                            getFirestore: firestoreMod.getFirestore,
+                            doc: firestoreMod.doc,
+                            getDoc: firestoreMod.getDoc,
+                            setDoc: firestoreMod.setDoc,
+                            updateDoc: firestoreMod.updateDoc,
+                            onSnapshot: firestoreMod.onSnapshot
+                        };
+                    }
 
-                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-                        await signInWithCustomToken(auth, __initial_auth_token);
-                    } else {
-                        await signInAnonymously(auth);
+                    if (!firebaseApp) {
+                        firebaseApp = fb.initializeApp(firebaseConfig);
+                        auth = fb.getAuth(firebaseApp);
+                        db = fb.getFirestore(firebaseApp);
+                    }
+
+                    if (!auth.currentUser) {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            await fb.signInWithCustomToken(auth, __initial_auth_token);
+                        } else {
+                            await fb.signInAnonymously(auth);
+                        }
                     }
                     currentUser = auth.currentUser;
                     isCloudSyncAvailable = Boolean(currentUser && db);
+                    cloudErrorCode = '';
                     updateCloudStatusUI();
                     return currentUser;
                 } catch (e) {
                     console.warn('Cloud sync initialization skipped:', e);
                     isCloudSyncAvailable = false;
+                    cloudErrorCode = (e && e.code) ? e.code : '';
+                    // 失敗を覚え込まず、次回の接続で再試行できるようにする
+                    authReadyPromise = null;
                     updateCloudStatusUI();
                     return null;
                 }
@@ -581,50 +631,105 @@
         }
 
         function getSharedRoomDocRef(roomId) {
-            if (!db) return null;
-            return doc(db, 'artifacts', appId, 'public', 'data', 'roulette_rooms', roomId);
+            if (!db || !fb) return null;
+            return fb.doc(db, 'artifacts', appId, 'public', 'data', 'roulette_rooms', roomId);
+        }
+
+        // クラウドで共有する項目（音・編集エリアの開閉・編集中の分岐は個人設定なので含めない）
+        const CLOUD_SNAPSHOT_FIELDS = [
+            'items', 'stage2Items', 'stage2ByStage1', 'isTwoStageMode',
+            'customPresets', 'history', 'boardPosts', 'autoRemoveWinner'
+        ];
+
+        // オブジェクトのキー順序に左右されない文字列化（差分・署名の比較用）
+        function stableStringify(value) {
+            if (value === null || typeof value !== 'object') {
+                return JSON.stringify(value);
+            }
+            if (Array.isArray(value)) {
+                return '[' + value.map((entry) => stableStringify(entry)).join(',') + ']';
+            }
+            const keys = Object.keys(value).sort();
+            return '{' + keys.map((key) => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}';
         }
 
         function computeSnapshotSignature(snap) {
             try {
-                return JSON.stringify({
-                    items: snap.items,
-                    stage2Items: snap.stage2Items,
-                    stage2ByStage1: snap.stage2ByStage1,
-                    selectedStage2BranchKey: snap.selectedStage2BranchKey,
-                    isTwoStageMode: snap.isTwoStageMode,
-                    customPresets: snap.customPresets,
-                    history: snap.history,
-                    boardPosts: snap.boardPosts,
-                    autoRemoveWinner: snap.autoRemoveWinner
+                const picked = {};
+                CLOUD_SNAPSHOT_FIELDS.forEach((field) => {
+                    picked[field] = snap ? snap[field] : undefined;
                 });
+                return stableStringify(picked);
             } catch (e) {
                 return '';
             }
         }
 
-        function isSnapshotMeaningfullyEmpty(snap) {
-            if (!snap || typeof snap !== 'object') return true;
-            const hasPosts = Array.isArray(snap.boardPosts) && snap.boardPosts.length > 0;
-            const hasHistory = Array.isArray(snap.history) && snap.history.length > 0;
-            const hasPresets = Array.isArray(snap.customPresets) && snap.customPresets.length > 0;
-            const hasItems = Array.isArray(snap.items) && snap.items.length > 0;
-            return !hasPosts && !hasHistory && !hasPresets && !hasItems;
+        function deepClone(value) {
+            return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
         }
 
-        function mergeUniqueByIdOrKey(remoteList, localList, keyFn, allowEmptyFromLocal = false) {
-            const rArr = Array.isArray(remoteList) ? remoteList : [];
-            const lArr = Array.isArray(localList) ? localList : [];
-            if (allowEmptyFromLocal && lArr.length === 0) return [];
-            const map = new Map();
-            [...lArr, ...rArr].forEach((entry, index) => {
-                if (!entry) return;
-                const k = keyFn(entry, index);
-                if (!map.has(k)) {
-                    map.set(k, entry);
-                }
-            });
-            return Array.from(map.values()).slice(0, 50);
+        // 項目リストを {text, color} の形にそろえる（壊れたデータで描画が止まらないように）
+        function normalizeItemList(list) {
+            if (!Array.isArray(list)) return [];
+            return list
+                .filter((it) => it && typeof it === 'object')
+                .map((it, idx) => ({
+                    text: typeof it.text === 'string' ? it.text : String(it.text ?? ''),
+                    color: (typeof it.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(it.color))
+                        ? it.color
+                        : DEFAULT_COLORS[idx % DEFAULT_COLORS.length]
+                }));
+        }
+
+        // 分岐マップをそろえる。__proto__ のような名前でも壊れないよう、
+        // プロトタイプを持たないオブジェクトに入れる
+        function normalizeBranchMap(map) {
+            const result = Object.create(null);
+            if (map && typeof map === 'object') {
+                Object.keys(map).forEach((key) => {
+                    result[key] = normalizeItemList(map[key]);
+                });
+            }
+            return result;
+        }
+
+        function normalizeHistoryList(list) {
+            if (!Array.isArray(list)) return [];
+            return list
+                .filter((h) => h && typeof h === 'object')
+                .map((h) => ({
+                    id: typeof h.id === 'string' ? h.id : '',
+                    text: typeof h.text === 'string' ? h.text : String(h.text ?? ''),
+                    color: (typeof h.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(h.color)) ? h.color : '#38bdf8',
+                    time: typeof h.time === 'string' ? h.time : ''
+                }))
+                .slice(0, 50);
+        }
+
+        function normalizeBoardList(list) {
+            if (!Array.isArray(list)) return [];
+            return list
+                .filter((post) => post && typeof post === 'object')
+                .map((post) => ({
+                    id: typeof post.id === 'string' ? post.id : '',
+                    author: typeof post.author === 'string' ? post.author : 'ゲスト',
+                    text: typeof post.text === 'string' ? post.text : String(post.text ?? ''),
+                    time: typeof post.time === 'string' ? post.time : ''
+                }))
+                .slice(0, 50);
+        }
+
+        function normalizePresetList(list) {
+            if (!Array.isArray(list)) return [];
+            return list
+                .filter((cp) => cp && typeof cp === 'object')
+                .map((cp) => ({
+                    name: typeof cp.name === 'string' ? cp.name : 'マイリスト',
+                    items: normalizeItemList(cp.items),
+                    stage2Items: normalizeItemList(cp.stage2Items),
+                    stage2ByStage1: normalizeBranchMap(cp.stage2ByStage1)
+                }));
         }
 
         const DEFAULT_COLORS = [
@@ -706,7 +811,7 @@
         // =========================
         let items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage1));
         let stage2Items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage2));
-        let stage2ByStage1 = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.branchMap));
+        let stage2ByStage1 = normalizeBranchMap(TWO_STAGE_DEFAULTS.branchMap);
         let selectedStage2BranchKey = TWO_STAGE_DEFAULTS.stage1[0].text;
         let isTwoStageMode = true;
         let activeStage = 1;
@@ -745,6 +850,7 @@
         const twoStageResetRow = document.getElementById('twoStageResetRow');
         const currentStageLabel = document.getElementById('currentStageLabel');
         const resetTwoStageFlowBtn = document.getElementById('resetTwoStageFlowBtn');
+        const goStage2Btn = document.getElementById('goStage2Btn');
 
         const editStageTabs = document.getElementById('editStageTabs');
         const editStage1Tab = document.getElementById('editStage1Tab');
@@ -819,6 +925,8 @@
         const resetAllDataBtn = document.getElementById('resetAllDataBtn');
 
         const saveStatusText = document.getElementById('saveStatusText');
+        const appVersionText = document.getElementById('appVersionText');
+        if (appVersionText) appVersionText.textContent = APP_VERSION;
         const toastEl = document.getElementById('toast');
         let toastTimer = null;
 
@@ -836,10 +944,31 @@
             }, 2400);
         }
 
-        function connectRoom(roomId, silent = false) {
-            const cleanId = String(roomId || '').trim();
-            if (!cleanId) return;
+        function isValidRoomId(roomId) {
+            return /^[A-Za-z0-9_-]{1,64}$/.test(roomId);
+        }
 
+        // 状態を初期値に戻す（音・編集エリアの開閉は個人設定なので保つ）
+        function resetStateToDefaults() {
+            const keepSound = soundEnabled;
+            const keepCollapsed = isEditorCollapsed;
+            items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage1));
+            stage2Items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage2));
+            stage2ByStage1 = normalizeBranchMap(TWO_STAGE_DEFAULTS.branchMap);
+            selectedStage2BranchKey = TWO_STAGE_DEFAULTS.stage1[0].text;
+            isTwoStageMode = true;
+            activeStage = 1;
+            editingStage = 1;
+            stage1Winner = null;
+            customPresets = [];
+            history = [];
+            boardPosts = [];
+            autoRemoveWinner = false;
+            soundEnabled = keepSound;
+            isEditorCollapsed = keepCollapsed;
+        }
+
+        function teardownRoomConnection() {
             if (syncChannel) {
                 syncChannel.close();
                 syncChannel = null;
@@ -852,12 +981,99 @@
                 clearTimeout(saveDebounceTimer);
                 saveDebounceTimer = null;
             }
+            saveFirstPendingAt = 0;
+        }
 
+        // 共有をやめて個人モードに戻る（接続失敗時にも使う）
+        function disconnectToPersonal(toastMessage) {
+            connectAttempt++;
+            connectGeneration++;
+            // 未送信の変更があれば、先に今のルームへ送ってから離れる
+            flushCloudWrite();
+            teardownRoomConnection();
+            currentRoomId = null;
+            hasInitialCloudLoaded = false;
+            isRoomConfirmed = false;
+            lastRemoteSnapshotSignature = '';
+            lastSyncedCloudSnapshot = null;
+            try {
+                window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            } catch (e) {
+                window.location.hash = '';
+            }
+            resetStateToDefaults();
+            loadAppData();
+            updateRoomBannerUI();
+            refreshAllUI();
+            if (toastMessage) showToast(toastMessage);
+        }
+
+        // mode: 'create'（新規作成・今のデータを引き継ぐ）/ 'join'（既存ルームに参加）
+        async function connectRoom(roomId, options = {}) {
+            const mode = options.mode === 'create' ? 'create' : 'join';
+            const silent = Boolean(options.silent);
+            const cleanId = String(roomId || '').trim();
+            if (!cleanId) return false;
+            if (!isValidRoomId(cleanId)) {
+                showToast('ルームIDの形式が正しくありません');
+                return false;
+            }
+            if (cleanId === currentRoomId && isRoomConfirmed) {
+                return true;
+            }
+
+            const attempt = ++connectAttempt;
+
+            // まず存在確認だけ行い、失敗したら今の状態を壊さずに終わる
+            const user = await ensureFirebaseAuth();
+            if (attempt !== connectAttempt) return false;
+
+            let roomRef = null;
+            if (user && db) {
+                roomRef = getSharedRoomDocRef(cleanId);
+                if (roomRef) {
+                    try {
+                        const existing = await fb.getDoc(roomRef);
+                        if (attempt !== connectAttempt) return false;
+                        if (mode === 'join' && !existing.exists()) {
+                            showToast(`ルーム「${cleanId}」が見つかりませんでした`);
+                            return false;
+                        }
+                        if (mode === 'create' && existing.exists()) {
+                            // IDがぶつかったら別のIDで作り直す
+                            const retryId = 'room-' + Math.random().toString(36).substring(2, 8);
+                            return connectRoom(retryId, options);
+                        }
+                    } catch (err) {
+                        console.warn('Room check error:', err);
+                        cloudErrorCode = (err && err.code) ? err.code : '';
+                        updateCloudStatusUI();
+                        showToast('クラウド同期の読み込みに失敗しました。再試行してください' + (cloudErrorCode ? `（${cloudErrorCode}）` : ''));
+                        return false;
+                    }
+                }
+            }
+
+            // ここから先は実際に切り替える
+            flushCloudWrite();
+            teardownRoomConnection();
+            const generation = ++connectGeneration;
             currentRoomId = cleanId;
             hasInitialCloudLoaded = false;
+            isRoomConfirmed = false;
             lastRemoteSnapshotSignature = '';
-            explicitClearBoardAt = 0;
-            explicitClearHistoryAt = 0;
+            activeStage = 1;
+            editingStage = 1;
+            stage1Winner = null;
+
+            if (mode === 'join') {
+                // 前のルーム／個人データを持ち込まない。保存があればそれを下地にし、
+                // 無ければ初期状態から始める（クラウドの内容が届けばそちらが正になる）
+                resetStateToDefaults();
+                loadAppData();
+            }
+            // 作成時は今のデータを引き継ぐ（従来通り）
+            lastSyncedCloudSnapshot = buildCloudSnapshot();
 
             try {
                 window.history.replaceState(null, '', '#room=' + encodeURIComponent(cleanId));
@@ -865,107 +1081,124 @@
                 window.location.hash = 'room=' + encodeURIComponent(cleanId);
             }
 
-            loadAppData();
-
             if ('BroadcastChannel' in window) {
                 syncChannel = new BroadcastChannel(`roulette_room_${cleanId}`);
                 syncChannel.onmessage = (event) => {
                     const msg = event.data;
                     if (!msg || msg.type !== 'STATE_SYNC' || msg.roomId !== currentRoomId) return;
-                    isApplyingRemoteUpdate = true;
-                    try {
-                        applyStateSnapshot(msg.payload);
-                        refreshAllUI();
-                    } finally {
-                        isApplyingRemoteUpdate = false;
+                    if (msg.clientId === clientId) return;
+                    // 初期読み込みが終わるまでは、別タブの状態で上書きしない
+                    if (!hasInitialCloudLoaded) return;
+                    if (applyRemoteSnapshot(msg.payload)) {
+                        const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
+                        try {
+                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
+                        } catch (e) {}
+                        isApplyingRemoteUpdate = true;
+                        try {
+                            refreshAllUI();
+                        } finally {
+                            isApplyingRemoteUpdate = false;
+                        }
                     }
                 };
             }
 
-            // 他端末とのリアルタイム同期（クラウド購読：まず読み込み完了を優先）
-            ensureFirebaseAuth().then(async (user) => {
-                if (currentRoomId !== cleanId) return;
-                if (!user || !db) {
-                    hasInitialCloudLoaded = true;
-                    return;
-                }
-                const roomRef = getSharedRoomDocRef(cleanId);
-                if (!roomRef) {
-                    hasInitialCloudLoaded = true;
-                    return;
-                }
-
-                try {
-                    const snap = await getDoc(roomRef);
-                    if (currentRoomId !== cleanId) return;
-                    if (snap.exists() && snap.data() && snap.data().snapshot) {
-                        const remoteSnap = snap.data().snapshot;
-                        lastRemoteSnapshotSignature = computeSnapshotSignature(remoteSnap);
-                        isApplyingRemoteUpdate = true;
-                        try {
-                            applyStateSnapshot(remoteSnap, { mergeLists: true });
-                            const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
-                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
-                            refreshAllUI();
-                        } finally {
-                            isApplyingRemoteUpdate = false;
-                        }
-                        hasInitialCloudLoaded = true;
-                    } else {
-                        hasInitialCloudLoaded = true;
-                        const currentSnap = buildStateSnapshot();
-                        if (!isSnapshotMeaningfullyEmpty(currentSnap)) {
-                            lastRemoteSnapshotSignature = computeSnapshotSignature(currentSnap);
-                            await setDoc(roomRef, {
-                                roomId: cleanId,
-                                snapshot: currentSnap,
-                                updatedAt: Date.now(),
-                                updatedBy: user.uid
-                            }, { merge: true });
-                        }
-                    }
-                } catch (err) {
-                    console.warn('Initial room sync error:', err);
-                    hasInitialCloudLoaded = true;
-                    showToast('クラウド同期の読み込みに失敗しました。再試行してください');
-                }
-
-                if (roomUnsubscribe) roomUnsubscribe();
-                roomUnsubscribe = onSnapshot(
-                    roomRef,
-                    (docSnap) => {
-                        if (!docSnap.exists() || currentRoomId !== cleanId) return;
-                        const remoteData = docSnap.data();
-                        if (!remoteData || !remoteData.snapshot) return;
-                        const sig = computeSnapshotSignature(remoteData.snapshot);
-                        if (remoteData.updatedBy === currentUser?.uid && sig === lastRemoteSnapshotSignature) {
-                            return;
-                        }
-                        lastRemoteSnapshotSignature = sig;
-                        hasInitialCloudLoaded = true;
-                        isApplyingRemoteUpdate = true;
-                        try {
-                            applyStateSnapshot(remoteData.snapshot, { mergeLists: true });
-                            const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
-                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
-                            refreshAllUI();
-                        } finally {
-                            isApplyingRemoteUpdate = false;
-                        }
-                    },
-                    (err) => {
-                        console.warn('Room snapshot error:', err);
-                        hasInitialCloudLoaded = true;
-                        showToast('クラウド同期の接続が不安定です');
-                    }
-                );
-            });
-
             updateRoomBannerUI();
             refreshAllUI();
-            if (!silent) {
-                showToast(`ルーム「${cleanId}」に接続しました`);
+
+            const confirmConnected = () => {
+                isRoomConfirmed = true;
+                hasInitialCloudLoaded = true;
+                cloudErrorCode = '';
+                updateRoomBannerUI();
+                if (!silent) {
+                    showToast(mode === 'create'
+                        ? `共有ルーム「${cleanId}」を作成しました`
+                        : `ルーム「${cleanId}」に接続しました`);
+                }
+            };
+
+            // クラウドが使えない場合はローカル共有（同じブラウザの別タブ）として確定する
+            if (!user || !db || !roomRef) {
+                confirmConnected();
+                return true;
             }
+
+            // 初期読み込みは onSnapshot の初回に一本化する（二重適用を防ぐ）
+            let isFirstSnapshot = true;
+            roomUnsubscribe = fb.onSnapshot(
+                roomRef,
+                async (docSnap) => {
+                    if (generation !== connectGeneration || currentRoomId !== cleanId) return;
+                    const first = isFirstSnapshot;
+                    isFirstSnapshot = false;
+
+                    if (!docSnap.exists()) {
+                        if (mode === 'create') {
+                            // 新規ルームとして今のデータを最初の内容にする
+                            try {
+                                const seedSnapshot = buildCloudSnapshot();
+                                await fb.setDoc(roomRef, {
+                                    roomId: cleanId,
+                                    snapshot: seedSnapshot,
+                                    updatedAt: Date.now(),
+                                    updatedBy: user.uid,
+                                    updatedByClient: clientId
+                                });
+                                if (generation !== connectGeneration || currentRoomId !== cleanId) return;
+                                lastSyncedCloudSnapshot = deepClone(seedSnapshot);
+                                lastRemoteSnapshotSignature = computeSnapshotSignature(seedSnapshot);
+                                confirmConnected();
+                            } catch (err) {
+                                console.warn('Room create error:', err);
+                                cloudErrorCode = (err && err.code) ? err.code : '';
+                                updateCloudStatusUI();
+                                showToast('共有ルームの作成に失敗しました。再試行してください' + (cloudErrorCode ? `（${cloudErrorCode}）` : ''));
+                            }
+                        } else {
+                            // 参加先が途中で消えた場合など。勝手に作らず個人モードへ戻す
+                            disconnectToPersonal(`ルーム「${cleanId}」が見つかりませんでした`);
+                        }
+                        return;
+                    }
+
+                    const remoteData = docSnap.data();
+                    if (!remoteData || !remoteData.snapshot) {
+                        // ドキュメントはあるが中身が無い旧データ等。次回保存で全体を書く
+                        lastSyncedCloudSnapshot = null;
+                        lastRemoteSnapshotSignature = '';
+                        if (first) confirmConnected();
+                        return;
+                    }
+
+                    if (applyRemoteSnapshot(remoteData.snapshot)) {
+                        const roomStorageKey = `${STORAGE_KEY}_room_${cleanId}`;
+                        try {
+                            localStorage.setItem(roomStorageKey, JSON.stringify(buildStateSnapshot()));
+                        } catch (e) {}
+                        isApplyingRemoteUpdate = true;
+                        try {
+                            refreshAllUI();
+                        } finally {
+                            isApplyingRemoteUpdate = false;
+                        }
+                    }
+                    if (first) confirmConnected();
+                },
+                (err) => {
+                    if (generation !== connectGeneration || currentRoomId !== cleanId) return;
+                    console.warn('Room snapshot error:', err);
+                    cloudErrorCode = (err && err.code) ? err.code : '';
+                    updateCloudStatusUI();
+                    // 読み込みに失敗した間は書き込みを解禁しない（上書き防止）
+                    showToast((isRoomConfirmed
+                        ? 'クラウド同期の接続が不安定です'
+                        : 'クラウド同期の読み込みに失敗しました。再試行してください')
+                        + (cloudErrorCode ? `（${cloudErrorCode}）` : ''));
+                }
+            );
+            return true;
         }
 
         let audioCtx = null;
@@ -1035,34 +1268,184 @@
             };
         }
 
+        // クラウド共有用（個人設定を含めない・複製して返す）
+        function buildCloudSnapshot() {
+            const full = buildStateSnapshot();
+            const cloud = {};
+            CLOUD_SNAPSHOT_FIELDS.forEach((field) => {
+                cloud[field] = deepClone(full[field]);
+            });
+            return cloud;
+        }
+
         function applyStateSnapshot(data, options = {}) {
             if (!data || typeof data !== 'object') return;
-            const mergeLists = Boolean(options.mergeLists);
+            // options.personal === false のときは個人設定（音・開閉・編集中分岐）を適用しない
+            const includePersonal = options.personal !== false;
 
-            if (Array.isArray(data.items) && data.items.length > 0) items = data.items;
-            if (Array.isArray(data.stage2Items) && data.stage2Items.length > 0) stage2Items = data.stage2Items;
-            if (data.stage2ByStage1 && typeof data.stage2ByStage1 === 'object') stage2ByStage1 = data.stage2ByStage1;
-            if (typeof data.selectedStage2BranchKey === 'string') selectedStage2BranchKey = data.selectedStage2BranchKey;
+            // 空のリストも「意図的に空にした」状態としてそのまま適用する
+            if (Array.isArray(data.items)) items = normalizeItemList(data.items);
+            if (Array.isArray(data.stage2Items)) stage2Items = normalizeItemList(data.stage2Items);
+            if (data.stage2ByStage1 && typeof data.stage2ByStage1 === 'object') {
+                stage2ByStage1 = normalizeBranchMap(data.stage2ByStage1);
+            }
+            if (includePersonal && typeof data.selectedStage2BranchKey === 'string') {
+                selectedStage2BranchKey = data.selectedStage2BranchKey;
+            }
             if (typeof data.isTwoStageMode === 'boolean') isTwoStageMode = data.isTwoStageMode;
-            if (Array.isArray(data.customPresets)) customPresets = data.customPresets;
-
-            if (Array.isArray(data.history)) {
-                const recentlyClearedHistory = Date.now() - explicitClearHistoryAt < 10000;
-                history = mergeLists && !recentlyClearedHistory
-                    ? mergeUniqueByIdOrKey(data.history, history, (h, i) => h.id || `${h.time || ''}|${h.text || ''}|${i}`, false)
-                    : data.history;
-            }
-
-            if (Array.isArray(data.boardPosts)) {
-                const recentlyClearedBoard = Date.now() - explicitClearBoardAt < 10000;
-                boardPosts = mergeLists && !recentlyClearedBoard
-                    ? mergeUniqueByIdOrKey(data.boardPosts, boardPosts, (p, i) => p.id || `${p.author || ''}|${p.time || ''}|${p.text || ''}|${i}`, false)
-                    : data.boardPosts;
-            }
-
-            if (typeof data.soundEnabled === 'boolean') soundEnabled = data.soundEnabled;
+            if (Array.isArray(data.customPresets)) customPresets = normalizePresetList(data.customPresets);
+            if (Array.isArray(data.history)) history = normalizeHistoryList(data.history);
+            if (Array.isArray(data.boardPosts)) boardPosts = normalizeBoardList(data.boardPosts);
+            if (includePersonal && typeof data.soundEnabled === 'boolean') soundEnabled = data.soundEnabled;
             if (typeof data.autoRemoveWinner === 'boolean') autoRemoveWinner = data.autoRemoveWinner;
-            if (typeof data.isEditorCollapsed === 'boolean') isEditorCollapsed = data.isEditorCollapsed;
+            if (includePersonal && typeof data.isEditorCollapsed === 'boolean') isEditorCollapsed = data.isEditorCollapsed;
+        }
+
+        // 他端末／別タブから届いた状態を適用する。
+        // こちらで未送信の変更がある項目は守り、残りは届いた内容を正とする。
+        // 適用したら true、同じ内容で何もしなければ false を返す。
+        function applyRemoteSnapshot(remoteSnapshot) {
+            if (!remoteSnapshot || typeof remoteSnapshot !== 'object') return false;
+            const sig = computeSnapshotSignature(remoteSnapshot);
+            if (sig && sig === lastRemoteSnapshotSignature) return false;
+
+            const dirtyFields = {};
+            if (lastSyncedCloudSnapshot) {
+                const currentCloud = buildCloudSnapshot();
+                CLOUD_SNAPSHOT_FIELDS.forEach((field) => {
+                    if (stableStringify(currentCloud[field]) !== stableStringify(lastSyncedCloudSnapshot[field])) {
+                        dirtyFields[field] = currentCloud[field];
+                    }
+                });
+            }
+
+            isApplyingRemoteUpdate = true;
+            try {
+                applyStateSnapshot(remoteSnapshot, { personal: false });
+                // 基準は「届いた内容を適用した直後」の状態にする
+                lastSyncedCloudSnapshot = buildCloudSnapshot();
+                lastRemoteSnapshotSignature = sig;
+                if (Object.keys(dirtyFields).length > 0) {
+                    applyStateSnapshot(dirtyFields, { personal: false });
+                }
+            } finally {
+                isApplyingRemoteUpdate = false;
+            }
+
+            if (Object.keys(dirtyFields).length > 0) {
+                // 守った未送信の変更を送り直す
+                saveAppData();
+            }
+            return true;
+        }
+
+        function scheduleCloudWrite() {
+            if (!saveFirstPendingAt) saveFirstPendingAt = Date.now();
+            if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+            // 入力中でも最大1秒で一度送る（反映されない時間を短くする）
+            const maxWaitRemaining = saveFirstPendingAt + 1000 - Date.now();
+            const delay = Math.max(0, Math.min(250, maxWaitRemaining));
+            saveDebounceTimer = setTimeout(() => {
+                saveDebounceTimer = null;
+                saveFirstPendingAt = 0;
+                flushCloudWrite();
+            }, delay);
+        }
+
+        // 変更のあった項目だけをクラウドへ書く（全体の後勝ち上書きを避ける）
+        async function flushCloudWrite() {
+            if (saveDebounceTimer) {
+                clearTimeout(saveDebounceTimer);
+                saveDebounceTimer = null;
+            }
+            saveFirstPendingAt = 0;
+            if (!currentRoomId || !currentUser || !db || !fb || !hasInitialCloudLoaded) return;
+            if (cloudWriteInFlight) {
+                cloudWritePending = true;
+                return;
+            }
+
+            const roomId = currentRoomId;
+            const generation = connectGeneration;
+            const snapshot = buildCloudSnapshot();
+            const sig = computeSnapshotSignature(snapshot);
+            if (sig === lastRemoteSnapshotSignature) return;
+
+            const roomRef = getSharedRoomDocRef(roomId);
+            if (!roomRef) return;
+
+            let changedFields;
+            if (lastSyncedCloudSnapshot) {
+                changedFields = CLOUD_SNAPSHOT_FIELDS.filter((field) =>
+                    stableStringify(snapshot[field]) !== stableStringify(lastSyncedCloudSnapshot[field]));
+                if (changedFields.length === 0) return;
+            } else {
+                changedFields = CLOUD_SNAPSHOT_FIELDS.slice();
+            }
+
+            cloudWriteInFlight = true;
+            try {
+                if (lastSyncedCloudSnapshot) {
+                    // ドット記法で項目ごとに置き換える（分岐マップの削除も伝わる）
+                    const payload = {
+                        roomId,
+                        updatedAt: Date.now(),
+                        updatedBy: currentUser.uid,
+                        updatedByClient: clientId
+                    };
+                    changedFields.forEach((field) => {
+                        payload[`snapshot.${field}`] = snapshot[field];
+                    });
+                    try {
+                        await fb.updateDoc(roomRef, payload);
+                    } catch (err) {
+                        if (err && err.code === 'not-found') {
+                            await fb.setDoc(roomRef, {
+                                roomId,
+                                snapshot,
+                                updatedAt: Date.now(),
+                                updatedBy: currentUser.uid,
+                                updatedByClient: clientId
+                            });
+                            changedFields = CLOUD_SNAPSHOT_FIELDS.slice();
+                        } else {
+                            throw err;
+                        }
+                    }
+                } else {
+                    await fb.setDoc(roomRef, {
+                        roomId,
+                        snapshot,
+                        updatedAt: Date.now(),
+                        updatedBy: currentUser.uid,
+                        updatedByClient: clientId
+                    }, { merge: true });
+                }
+
+                if (generation === connectGeneration && currentRoomId === roomId) {
+                    // 書き込み中に届いた他端末の変更を基準から消さないよう、
+                    // 書いた項目だけを基準へ反映する。署名は成功後に確定する。
+                    const mergedBaseline = Object.assign({}, lastSyncedCloudSnapshot || {});
+                    changedFields.forEach((field) => {
+                        mergedBaseline[field] = deepClone(snapshot[field]);
+                    });
+                    lastSyncedCloudSnapshot = mergedBaseline;
+                    lastRemoteSnapshotSignature = computeSnapshotSignature(mergedBaseline);
+                    cloudErrorCode = '';
+                }
+            } catch (err) {
+                console.warn('Cloud sync write error:', err);
+                cloudErrorCode = (err && err.code) ? err.code : '';
+                updateCloudStatusUI();
+                // 署名・基準を進めないので、次の保存で再送される
+                showToast('クラウドへの保存に失敗しました' + (cloudErrorCode ? `（${cloudErrorCode}）` : ''));
+            } finally {
+                cloudWriteInFlight = false;
+                if (cloudWritePending) {
+                    cloudWritePending = false;
+                    flushCloudWrite();
+                }
+            }
         }
 
         function saveAppData(broadcast = true) {
@@ -1077,40 +1460,18 @@
                 `;
 
                 if (broadcast && currentRoomId && !isApplyingRemoteUpdate) {
+                    // 初期読み込みが終わるまでは、別タブへもクラウドへも送らない
+                    if (!hasInitialCloudLoaded) return;
                     if (syncChannel) {
                         syncChannel.postMessage({
                             type: 'STATE_SYNC',
                             roomId: currentRoomId,
-                            payload: snapshot
+                            clientId,
+                            payload: buildCloudSnapshot()
                         });
                     }
-                    if (!hasInitialCloudLoaded) {
-                        return;
-                    }
                     if (currentUser && db) {
-                        const roomRef = getSharedRoomDocRef(currentRoomId);
-                        if (roomRef) {
-                            if (saveDebounceTimer) {
-                                clearTimeout(saveDebounceTimer);
-                            }
-                            saveDebounceTimer = setTimeout(() => {
-                                if (!currentRoomId || !currentUser || !db || !hasInitialCloudLoaded) return;
-                                const latestSnapshot = buildStateSnapshot();
-                                if (isSnapshotMeaningfullyEmpty(latestSnapshot)) return;
-                                const sig = computeSnapshotSignature(latestSnapshot);
-                                if (sig === lastRemoteSnapshotSignature) return;
-                                lastRemoteSnapshotSignature = sig;
-                                setDoc(roomRef, {
-                                    roomId: currentRoomId,
-                                    snapshot: latestSnapshot,
-                                    updatedAt: Date.now(),
-                                    updatedBy: currentUser.uid
-                                }, { merge: true }).catch((err) => {
-                                    console.warn('Cloud sync write error:', err);
-                                    showToast('クラウドへの保存に失敗しました');
-                                });
-                            }, 250);
-                        }
+                        scheduleCloudWrite();
                     }
                 }
             } catch (e) {}
@@ -1120,9 +1481,12 @@
             try {
                 const storageKey = currentRoomId ? `${STORAGE_KEY}_room_${currentRoomId}` : STORAGE_KEY;
                 const raw = localStorage.getItem(storageKey);
-                if (!raw) return;
+                if (!raw) return false;
                 applyStateSnapshot(JSON.parse(raw));
-            } catch (e) {}
+                return true;
+            } catch (e) {
+                return false;
+            }
         }
 
         function refreshAllUI() {
@@ -1141,35 +1505,12 @@
         // 共有ルーム同期
         // =========================
         function leaveSharedRoom() {
-            currentRoomId = null;
-            hasInitialCloudLoaded = false;
-            lastRemoteSnapshotSignature = '';
-            if (saveDebounceTimer) {
-                clearTimeout(saveDebounceTimer);
-                saveDebounceTimer = null;
-            }
-            if (syncChannel) {
-                syncChannel.close();
-                syncChannel = null;
-            }
-            if (roomUnsubscribe) {
-                roomUnsubscribe();
-                roomUnsubscribe = null;
-            }
-            try {
-                window.history.replaceState(null, '', window.location.pathname + window.location.search);
-            } catch (e) {
-                window.location.hash = '';
-            }
-            updateRoomBannerUI();
-            loadAppData();
-            refreshAllUI();
-            showToast('共有を終了し、個人モードに戻りました');
+            disconnectToPersonal('共有を終了し、個人モードに戻りました');
         }
 
         function updateRoomBannerUI() {
             updateCloudStatusUI();
-            if (currentRoomId) {
+            if (currentRoomId && isRoomConfirmed) {
                 sharedRoomBanner.classList.remove('hidden');
                 bannerRoomId.textContent = currentRoomId;
                 roomActiveBox.classList.remove('hidden');
@@ -1181,19 +1522,28 @@
             }
         }
 
-        function copyTextToClipboard(text) {
+        async function copyTextToClipboard(text) {
             if (!text) return;
-            const tempInput = document.createElement('input');
-            tempInput.value = text;
-            document.body.appendChild(tempInput);
-            tempInput.select();
+            let copied = false;
             try {
-                document.execCommand('copy');
-                showToast('共有URLをコピーしました！');
-            } catch (e) {
-                showToast('コピーに失敗しました');
+                if (navigator.clipboard && window.isSecureContext) {
+                    await navigator.clipboard.writeText(text);
+                    copied = true;
+                }
+            } catch (e) {}
+            if (!copied) {
+                const tempInput = document.createElement('input');
+                tempInput.value = text;
+                document.body.appendChild(tempInput);
+                tempInput.select();
+                try {
+                    copied = document.execCommand('copy');
+                } catch (e) {
+                    copied = false;
+                }
+                document.body.removeChild(tempInput);
             }
-            document.body.removeChild(tempInput);
+            showToast(copied ? '共有URLをコピーしました！' : 'コピーに失敗しました');
         }
 
         // =========================
@@ -1293,7 +1643,7 @@
             const cy = height / 2;
             const radius = Math.max(16, Math.min(cx, cy) - 6);
 
-            const activeList = getActiveWheelItems();
+            const activeList = spinningItems || getActiveWheelItems();
             if (!activeList || activeList.length === 0) {
                 ctx.beginPath();
                 ctx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -1362,12 +1712,28 @@
 
         function spinWheel() {
             if (isSpinning) return;
+            // 編集中の項目名があれば、先に確定させてから回す（分岐のずれ防止）
+            if (document.activeElement && itemsList.contains(document.activeElement)) {
+                document.activeElement.blur();
+            }
             const activeList = getActiveWheelItems();
             if (!activeList || activeList.length < 2) {
                 showToast('ルーレットを回すには2つ以上の項目が必要です');
+                if (isTwoStageMode && activeStage === 2) {
+                    // 当選した分岐の編集画面を開いて、追加できるようにする
+                    selectedStage2BranchKey = getBranchKeyForStage1Text(stage1Winner ? stage1Winner.text : selectedStage2BranchKey);
+                    editingStage = 2;
+                    isEditorCollapsed = false;
+                    updateEditorCollapseUI();
+                    syncModeUI();
+                    renderItemsList();
+                }
                 return;
             }
 
+            // 回転中は開始時点のリストで描画・判定する（他端末の変更でずれないように）
+            const spinList = activeList.map((it) => ({ text: it.text, color: it.color }));
+            spinningItems = spinList;
             isSpinning = true;
             spinBtn.disabled = true;
             centerSpinBtn.disabled = true;
@@ -1380,40 +1746,78 @@
             const duration = 3500;
             const startTime = performance.now();
 
-            let lastTickIndex = getWinningIndex(startRot, activeList.length);
+            let lastTickIndex = getWinningIndex(startRot, spinList.length);
+            let finished = false;
 
-            function animate(now) {
-                const elapsed = now - startTime;
-                const progress = Math.min(elapsed / duration, 1);
-                const eased = 1 - Math.pow(1 - progress, 3.2);
-                currentRotation = startRot + (targetRot - startRot) * eased;
-
-                const currentTickIdx = getWinningIndex(currentRotation, activeList.length);
-                if (currentTickIdx !== lastTickIndex) {
-                    lastTickIndex = currentTickIdx;
-                    playTickSound();
-                    wheelPointer.classList.remove('pointer-tick');
-                    void wheelPointer.offsetWidth;
-                    wheelPointer.classList.add('pointer-tick');
-                }
-
-                drawWheel();
-
-                if (progress < 1) {
-                    requestAnimationFrame(animate);
-                } else {
+            function finishSpin() {
+                if (finished) return;
+                finished = true;
+                clearTimeout(fallbackTimer);
+                let winner = null;
+                let winIdx = -1;
+                try {
                     currentRotation = targetRot % (Math.PI * 2);
-                    const winIdx = getWinningIndex(currentRotation, activeList.length);
-                    const winner = activeList[winIdx];
+                    winIdx = getWinningIndex(currentRotation, spinList.length);
+                    winner = spinList[winIdx];
+                } finally {
+                    // 例外が起きてもボタンが固まらないように必ず戻す
                     isSpinning = false;
+                    spinningItems = null;
                     spinBtn.disabled = false;
                     centerSpinBtn.disabled = false;
                     spinBtn.classList.remove('opacity-60');
-                    handleWinner(winner, winIdx);
+                }
+                if (winner) handleWinner(winner, winIdx);
+                drawWheel();
+            }
+
+            // タブが非表示でアニメーションが止まっても、結果が出るようにする保険
+            const fallbackTimer = setTimeout(finishSpin, duration + 600);
+
+            function animate(now) {
+                if (finished) return;
+                try {
+                    const elapsed = now - startTime;
+                    const progress = Math.min(elapsed / duration, 1);
+                    const eased = 1 - Math.pow(1 - progress, 3.2);
+                    currentRotation = startRot + (targetRot - startRot) * eased;
+
+                    const currentTickIdx = getWinningIndex(currentRotation, spinList.length);
+                    if (currentTickIdx !== lastTickIndex) {
+                        lastTickIndex = currentTickIdx;
+                        playTickSound();
+                        wheelPointer.classList.remove('pointer-tick');
+                        void wheelPointer.offsetWidth;
+                        wheelPointer.classList.add('pointer-tick');
+                    }
+
+                    drawWheel();
+
+                    if (progress < 1) {
+                        requestAnimationFrame(animate);
+                    } else {
+                        finishSpin();
+                    }
+                } catch (e) {
+                    finishSpin();
                 }
             }
 
             requestAnimationFrame(animate);
+        }
+
+        // 自動除外：回転開始時点と今のリストがずれていても、当選した項目そのものを消す
+        function removeWinnerFromList(list, winner, winIdx) {
+            if (!Array.isArray(list) || list.length <= 2) return;
+            let idx = -1;
+            if (list[winIdx] && list[winIdx].text === winner.text) {
+                idx = winIdx;
+            } else {
+                idx = list.findIndex((it) => it.text === winner.text && it.color === winner.color);
+            }
+            if (idx >= 0 && list.length > 2) {
+                list.splice(idx, 1);
+            }
         }
 
         function handleWinner(winner, winIdx) {
@@ -1428,9 +1832,14 @@
             winnerText.textContent = winner.text;
 
             if (isTwoStageMode && activeStage === 1) {
-                stage1Winner = winner;
+                stage1Winner = { text: winner.text, color: winner.color };
+                // 編集画面の分岐も当選した分岐に合わせる（盤面と編集のずれ防止）
+                selectedStage2BranchKey = getBranchKeyForStage1Text(winner.text);
+                const branchList = ensureStage2BranchList(selectedStage2BranchKey);
                 winnerModalTag.textContent = 'STEP 1 / 2 結果！';
-                winnerSubText.textContent = '続いて第2段階のルーレットを回しましょう！';
+                winnerSubText.textContent = branchList.length >= 2
+                    ? '続いて第2段階のルーレットを回しましょう！'
+                    : `「${winner.text}」の2回目リストに項目を追加してから回しましょう！`;
                 nextStageBtn.classList.remove('hidden');
                 closeWinnerModalBtn.textContent = 'あとで進む';
             } else if (isTwoStageMode && activeStage === 2) {
@@ -1451,9 +1860,7 @@
 
                 if (autoRemoveWinner) {
                     const activeBranchList = ensureStage2BranchList(stage1Winner ? stage1Winner.text : selectedStage2BranchKey);
-                    if (activeBranchList.length > 2) {
-                        activeBranchList.splice(winIdx, 1);
-                    }
+                    removeWinnerFromList(activeBranchList, winner, winIdx);
                 }
             } else {
                 winnerModalTag.textContent = '🎉 当選発表！';
@@ -1469,8 +1876,8 @@
                 });
                 if (history.length > 50) history.pop();
 
-                if (autoRemoveWinner && items.length > 2) {
-                    items.splice(winIdx, 1);
+                if (autoRemoveWinner) {
+                    removeWinnerFromList(items, winner, winIdx);
                 }
             }
 
@@ -1524,6 +1931,7 @@
                 options.push({ value: '__default__', label: '（第1段階の項目なし）' });
             }
 
+            selectedStage2BranchKey = getBranchKeyForStage1Text(selectedStage2BranchKey);
             const exists = options.some((opt) => opt.value === selectedStage2BranchKey);
             if (!exists) {
                 selectedStage2BranchKey = options[0].value;
@@ -1547,8 +1955,13 @@
 
                 if (activeStage === 1) {
                     stageBadgeText.textContent = 'STEP 1 / 2';
-                    stageWinnerPreview.textContent = '1回目未抽選';
-                    stageGuideText.textContent = '1回目のルーレットを回して「大テーマ・カテゴリ」を決めましょう。';
+                    if (stage1Winner) {
+                        stageWinnerPreview.textContent = `1回目: ${stage1Winner.text}`;
+                        stageGuideText.textContent = `「${stage1Winner.text}」が決まりました。「2回目へ進む」から第2段階を回せます。`;
+                    } else {
+                        stageWinnerPreview.textContent = '1回目未抽選';
+                        stageGuideText.textContent = '1回目のルーレットを回して「大テーマ・カテゴリ」を決めましょう。';
+                    }
                     currentStageLabel.textContent = '現在の盤面: 第1段階';
                 } else {
                     const winLabel = stage1Winner ? stage1Winner.text : '';
@@ -1566,7 +1979,11 @@
                     editStage1Tab.className = 'px-2.5 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer';
                 }
                 syncStage2BranchSelector();
+                if (goStage2Btn) {
+                    goStage2Btn.classList.toggle('hidden', !(activeStage === 1 && stage1Winner));
+                }
             } else {
+                if (goStage2Btn) goStage2Btn.classList.add('hidden');
                 modeSingleBtn.className = 'px-3 py-1 rounded-md text-xs font-semibold bg-white text-slate-900 shadow-2xs transition-all cursor-pointer';
                 modeTwoStageBtn.className = 'px-3 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 transition-all cursor-pointer';
                 stageIndicatorBar.classList.add('hidden');
@@ -1640,11 +2057,11 @@
                 applyBtn.textContent = `★ ${cp.name}`;
                 applyBtn.addEventListener('click', () => {
                     items = JSON.parse(JSON.stringify(cp.items));
-                    if (Array.isArray(cp.stage2Items) && cp.stage2Items.length > 0) {
-                        stage2Items = JSON.parse(JSON.stringify(cp.stage2Items));
+                    if (Array.isArray(cp.stage2Items)) {
+                        stage2Items = normalizeItemList(cp.stage2Items);
                     }
                     if (cp.stage2ByStage1 && typeof cp.stage2ByStage1 === 'object') {
-                        stage2ByStage1 = JSON.parse(JSON.stringify(cp.stage2ByStage1));
+                        stage2ByStage1 = normalizeBranchMap(cp.stage2ByStage1);
                     }
                     renderItemsList();
                     syncStage2BranchSelector();
@@ -1678,7 +2095,50 @@
             return items;
         }
 
+        function isEditingItemsList() {
+            const active = document.activeElement;
+            return Boolean(active && itemsList.contains(active));
+        }
+
+        // 第1段階の項目名が確定したときに、分岐リストを新しい名前へ移す
+        function commitStage1Rename(prevText, nextText) {
+            const prevKey = getBranchKeyForStage1Text(prevText);
+            const nextKey = getBranchKeyForStage1Text(nextText);
+            if (prevKey === nextKey) {
+                if (getBranchKeyForStage1Text(selectedStage2BranchKey) === prevKey) {
+                    selectedStage2BranchKey = nextKey;
+                }
+                return;
+            }
+            const prevList = Array.isArray(stage2ByStage1[prevKey]) ? stage2ByStage1[prevKey] : null;
+            const nextList = Array.isArray(stage2ByStage1[nextKey]) ? stage2ByStage1[nextKey] : null;
+            if (prevList && !nextList) {
+                stage2ByStage1[nextKey] = prevList;
+                delete stage2ByStage1[prevKey];
+            } else if (prevList && nextList && prevList.length === 0) {
+                delete stage2ByStage1[prevKey];
+            } else if (prevList && nextList) {
+                // 同じ名前の分岐が既にある場合は、そちらを使い、元のリストは残す
+                showToast('同じ名前の2回目リストがあるため、そちらを使います');
+            }
+            if (getBranchKeyForStage1Text(selectedStage2BranchKey) === prevKey) {
+                selectedStage2BranchKey = nextKey;
+            }
+            if (stage1Winner && getBranchKeyForStage1Text(stage1Winner.text) === prevKey) {
+                stage1Winner = { text: nextText.trim() || nextText, color: stage1Winner.color };
+            }
+            syncStage2BranchSelector();
+            syncModeUI();
+        }
+
         function renderItemsList() {
+            // 他端末の更新が届いても、編集中の入力欄は作り直さない（フォーカス・変換を守る）
+            if (isApplyingRemoteUpdate && isEditingItemsList()) {
+                pendingItemsRender = true;
+                updateEditorItemCountBadge();
+                return;
+            }
+            pendingItemsRender = false;
             const targetList = getEditingArray();
             itemsList.innerHTML = '';
             updateEditorItemCountBadge();
@@ -1707,25 +2167,29 @@
                 textInput.value = item.text;
                 textInput.maxLength = 40;
                 textInput.className = 'flex-1 min-w-0 px-2.5 py-1 rounded-md border border-transparent focus:border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none';
+                let renameFromText = item.text;
+                textInput.addEventListener('focus', () => {
+                    renameFromText = targetList[index] ? targetList[index].text : textInput.value;
+                });
                 textInput.addEventListener('input', (e) => {
-                    const prevText = targetList[index].text;
-                    const nextText = e.target.value;
-                    targetList[index].text = nextText;
-
-                    if (!(isTwoStageMode && editingStage === 2)) {
-                        const prevKey = getBranchKeyForStage1Text(prevText);
-                        const nextKey = getBranchKeyForStage1Text(nextText);
-                        if (prevKey !== nextKey && Array.isArray(stage2ByStage1[prevKey]) && !Array.isArray(stage2ByStage1[nextKey])) {
-                            stage2ByStage1[nextKey] = JSON.parse(JSON.stringify(stage2ByStage1[prevKey]));
-                        }
-                        if (selectedStage2BranchKey === prevText) {
-                            selectedStage2BranchKey = nextText;
-                        }
-                        syncStage2BranchSelector();
-                    }
-
+                    // 入力の途中では分岐を動かさない（確定時にまとめて移す）
+                    targetList[index].text = e.target.value;
                     drawWheel();
                     saveAppData();
+                });
+                textInput.addEventListener('change', (e) => {
+                    if (!(isTwoStageMode && editingStage === 2)) {
+                        commitStage1Rename(renameFromText, e.target.value);
+                    }
+                    renameFromText = e.target.value;
+                    drawWheel();
+                    saveAppData();
+                });
+                textInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        textInput.blur();
+                    }
                 });
 
                 const delBtn = document.createElement('button');
@@ -1891,14 +2355,21 @@
             showToast('共通サンプルを複製しました');
         });
 
-        nextStageBtn.addEventListener('click', () => {
+        function goToStage2() {
             winnerModal.classList.add('hidden');
             activeStage = 2;
             editingStage = 2;
+            if (stage1Winner) {
+                selectedStage2BranchKey = getBranchKeyForStage1Text(stage1Winner.text);
+                ensureStage2BranchList(selectedStage2BranchKey);
+            }
             syncModeUI();
             renderItemsList();
             drawWheel();
-        });
+        }
+
+        nextStageBtn.addEventListener('click', goToStage2);
+        if (goStage2Btn) goStage2Btn.addEventListener('click', goToStage2);
 
         closeWinnerModalBtn.addEventListener('click', () => {
             winnerModal.classList.add('hidden');
@@ -1963,7 +2434,6 @@
         closeHistoryBottomBtn.addEventListener('click', () => historyModal.classList.add('hidden'));
         clearHistoryBtn.addEventListener('click', () => {
             history = [];
-            explicitClearHistoryAt = Date.now();
             updateHistoryUI();
             saveAppData();
         });
@@ -1993,7 +2463,6 @@
         clearBoardBtn.addEventListener('click', () => {
             if (boardPosts.length === 0) return;
             boardPosts = [];
-            explicitClearBoardAt = Date.now();
             renderBoardPosts();
             saveAppData();
             showToast('掲示板の投稿を消去しました');
@@ -2007,19 +2476,28 @@
 
         createRoomBtn.addEventListener('click', () => {
             const newId = 'room-' + Math.random().toString(36).substring(2, 8);
-            connectRoom(newId, true);
-            showToast(`共有ルーム「${newId}」を作成しました`);
+            // 作成できたときの知らせは connectRoom 側で出す
+            connectRoom(newId, { mode: 'create' });
         });
 
-        joinRoomBtn.addEventListener('click', () => {
-            const inputVal = joinRoomIdInput.value.trim();
+        joinRoomBtn.addEventListener('click', async () => {
+            let inputVal = joinRoomIdInput.value.trim();
             if (!inputVal) {
                 showToast('ルームIDを入力してください');
                 return;
             }
-            connectRoom(inputVal, true);
-            shareModal.classList.add('hidden');
-            showToast(`ルーム「${inputVal}」に接続しました`);
+            // 共有URLをそのまま貼っても参加できるようにする
+            const hashIndex = inputVal.indexOf('#room=');
+            if (hashIndex >= 0) {
+                inputVal = inputVal.slice(hashIndex + '#room='.length).trim();
+                try {
+                    inputVal = decodeURIComponent(inputVal);
+                } catch (e) {}
+            }
+            const joined = await connectRoom(inputVal, { mode: 'join' });
+            if (joined) {
+                shareModal.classList.add('hidden');
+            }
         });
 
         copyShareUrlBtn.addEventListener('click', () => copyTextToClipboard(shareUrlInput.value));
@@ -2073,7 +2551,7 @@
 
             items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage1));
             stage2Items = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.stage2));
-            stage2ByStage1 = JSON.parse(JSON.stringify(TWO_STAGE_DEFAULTS.branchMap));
+            stage2ByStage1 = normalizeBranchMap(TWO_STAGE_DEFAULTS.branchMap);
             selectedStage2BranchKey = TWO_STAGE_DEFAULTS.stage1[0].text;
             isTwoStageMode = true;
             activeStage = 1;
@@ -2082,8 +2560,6 @@
             customPresets = [];
             history = [];
             boardPosts = [];
-            explicitClearBoardAt = Date.now();
-            explicitClearHistoryAt = Date.now();
             soundEnabled = true;
             autoRemoveWinner = false;
             isEditorCollapsed = true;
@@ -2097,6 +2573,48 @@
         // =========================
         // 初期化
         // =========================
+        function roomIdFromHash() {
+            const hashMatch = window.location.hash.match(/^#room=(.+)$/);
+            if (!hashMatch || !hashMatch[1]) return null;
+            try {
+                return decodeURIComponent(hashMatch[1]);
+            } catch (e) {
+                return hashMatch[1];
+            }
+        }
+
+        // 編集中に保留したリスト再描画を、フォーカスが外れたら反映する
+        itemsList.addEventListener('focusout', (e) => {
+            if (!pendingItemsRender) return;
+            if (e.relatedTarget && itemsList.contains(e.relatedTarget)) return;
+            setTimeout(() => {
+                if (pendingItemsRender && !isEditingItemsList()) {
+                    pendingItemsRender = false;
+                    renderItemsList();
+                }
+            }, 0);
+        });
+
+        // タブを閉じる・切り替える前に、送りかけの変更を送る
+        window.addEventListener('pagehide', () => {
+            flushCloudWrite();
+        });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'hidden') {
+                flushCloudWrite();
+            }
+        });
+
+        // URLのルーム指定が変わったら接続先も切り替える
+        window.addEventListener('hashchange', () => {
+            const roomId = roomIdFromHash();
+            if (roomId && roomId !== currentRoomId) {
+                connectRoom(roomId, { mode: 'join', silent: true });
+            } else if (!roomId && currentRoomId) {
+                leaveSharedRoom();
+            }
+        });
+
         window.addEventListener('DOMContentLoaded', () => {
             winnerModal.classList.add('hidden');
             historyModal.classList.add('hidden');
@@ -2112,9 +2630,9 @@
 
             ensureFirebaseAuth();
 
-            const hashMatch = window.location.hash.match(/^#room=(.+)$/);
-            if (hashMatch && hashMatch[1]) {
-                connectRoom(decodeURIComponent(hashMatch[1]), true);
+            const initialRoomId = roomIdFromHash();
+            if (initialRoomId) {
+                connectRoom(initialRoomId, { mode: 'join', silent: true });
             } else {
                 refreshAllUI();
             }
