@@ -504,14 +504,18 @@
         // 定数・初期データ（すっきり見やすいモダンカラー）
         // =========================
         // アプリのバージョン（更新時はここだけ変えれば画面表示も変わります）
-        const APP_VERSION = 'v2026.12.16-2';
+        const APP_VERSION = 'v2026.12.16-3';
         // データの世代。旧バージョンと保存先を分けるための番号です。
         // 世代を上げると、旧バージョンの端末とは同期しなくなります。
         const SCHEMA_VERSION = 2;
         const STORAGE_KEY = 'custom_roulette_app_v5_clean';
         const LEGACY_STORAGE_KEY = 'custom_roulette_app_v4_clean';
-        const ROOM_COLLECTION = 'roulette_rooms_v2';
-        const LEGACY_ROOM_COLLECTION = 'roulette_rooms';
+        // クラウドの保存先は旧バージョンと同じコレクションを使う
+        // （Firestoreルールがこのコレクションだけを許可しているため）。
+        // 代わりに新バージョンのドキュメントIDへ接頭辞を付けて旧版と分離する。
+        // 旧版は接頭辞なしID、新版は接頭辞付きIDを使うので互いに触れない。
+        const ROOM_COLLECTION = 'roulette_rooms';
+        const CLOUD_DOC_PREFIX = 'v2__';
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'public-roulette-app';
 
         let firebaseApp = null;
@@ -637,15 +641,21 @@
             return authReadyPromise;
         }
 
-        function getSharedRoomDocRef(roomId) {
-            if (!db || !fb) return null;
-            return fb.doc(db, 'artifacts', appId, 'public', 'data', ROOM_COLLECTION, roomId);
+        // 新バージョン用ドキュメントID（接頭辞はFirestoreのドキュメントIDだけに付ける。
+        // 表示・共有URL・localStorage・BroadcastChannelは接頭辞なしIDのまま）
+        function cloudDocId(roomId) {
+            return CLOUD_DOC_PREFIX + roomId;
         }
 
-        // 旧バージョンの保存先（移行の読み取り専用。ここへは二度と書き込まない）
+        function getSharedRoomDocRef(roomId) {
+            if (!db || !fb) return null;
+            return fb.doc(db, 'artifacts', appId, 'public', 'data', ROOM_COLLECTION, cloudDocId(roomId));
+        }
+
+        // 旧バージョンのドキュメント（移行の読み取り専用。ここへは二度と書き込まない）
         function getLegacyRoomDocRef(roomId) {
             if (!db || !fb) return null;
-            return fb.doc(db, 'artifacts', appId, 'public', 'data', LEGACY_ROOM_COLLECTION, roomId);
+            return fb.doc(db, 'artifacts', appId, 'public', 'data', ROOM_COLLECTION, roomId);
         }
 
         // 旧スナップショットから共有項目だけを取り出す
@@ -662,20 +672,16 @@
             return picked;
         }
 
-        // 新しい保存先にルームが無ければ、旧保存先から一度だけ取り込んで作る。
-        // 戻り値: 'exists'（新保存先にある）/ 'migrated'（取り込んだ）/ 'not-found'（どちらにも無い）
-        // 取り込みは一度きりで、その後に旧保存先が変わっても二度と取り込まない。
+        // 新バージョン用ドキュメントが無ければ、旧ドキュメントから一度だけ取り込んで作る。
+        // 戻り値: 'exists'（新ドキュメントにある）/ 'migrated'（取り込んだ）/ 'not-found'（どちらにも無い）
+        // 取り込みは一度きりで、その後に旧ドキュメントが変わっても二度と取り込まない。
+        // 書く項目は旧版とまったく同じ4項目だけにする（ルール互換のため）。
         async function ensureRoomMigrated(roomRef, legacyRoomRef, roomId, user) {
             const buildMigratedDoc = (legacyData) => ({
-                roomId,
+                roomId: cloudDocId(roomId),
                 snapshot: pickCloudSnapshotFields(legacyData && legacyData.snapshot),
-                appVersion: APP_VERSION,
-                schemaVersion: SCHEMA_VERSION,
-                migratedFrom: LEGACY_ROOM_COLLECTION,
-                migratedAt: Date.now(),
                 updatedAt: Date.now(),
-                updatedBy: user.uid,
-                updatedByClient: clientId
+                updatedBy: user.uid
             });
             if (fb && typeof fb.runTransaction === 'function') {
                 // 同時に複数の端末が移行しても、取り込みが一度で済むようにする
@@ -1139,7 +1145,7 @@
                 if (roomRef) {
                     try {
                         if (mode === 'join') {
-                            // 新しい保存先に無く旧保存先にあるルームは、一度だけ取り込む。
+                            // 新ドキュメントに無く旧ドキュメントにあるルームは、一度だけ取り込む。
                             // どちらにも無ければ「見つかりませんでした」（勝手に作らない）。
                             const legacyRoomRef = getLegacyRoomDocRef(cleanId);
                             const migration = await ensureRoomMigrated(roomRef, legacyRoomRef, cleanId, user);
@@ -1153,7 +1159,7 @@
                             if (attempt !== connectAttempt) return false;
                             let idTaken = existing.exists();
                             if (!idTaken) {
-                                // 旧保存先にあるIDともぶつからないようにする
+                                // 旧ドキュメントにあるIDともぶつからないようにする
                                 const legacyRoomRef = getLegacyRoomDocRef(cleanId);
                                 if (legacyRoomRef) {
                                     const legacyExisting = await fb.getDoc(legacyRoomRef);
@@ -1265,13 +1271,10 @@
                             try {
                                 const seedSnapshot = buildCloudSnapshot();
                                 await fb.setDoc(roomRef, {
-                                    roomId: cleanId,
+                                    roomId: cloudDocId(cleanId),
                                     snapshot: seedSnapshot,
-                                    appVersion: APP_VERSION,
-                                    schemaVersion: SCHEMA_VERSION,
                                     updatedAt: Date.now(),
-                                    updatedBy: user.uid,
-                                    updatedByClient: clientId
+                                    updatedBy: user.uid
                                 });
                                 if (generation !== connectGeneration || currentRoomId !== cleanId) return;
                                 lastSyncedCloudSnapshot = deepClone(seedSnapshot);
@@ -1517,12 +1520,9 @@
                 if (lastSyncedCloudSnapshot) {
                     // ドット記法で項目ごとに置き換える（分岐マップの削除も伝わる）
                     const payload = {
-                        roomId,
-                        appVersion: APP_VERSION,
-                        schemaVersion: SCHEMA_VERSION,
+                        roomId: cloudDocId(roomId),
                         updatedAt: Date.now(),
-                        updatedBy: currentUser.uid,
-                        updatedByClient: clientId
+                        updatedBy: currentUser.uid
                     };
                     changedFields.forEach((field) => {
                         payload[`snapshot.${field}`] = snapshot[field];
@@ -1532,13 +1532,10 @@
                     } catch (err) {
                         if (err && err.code === 'not-found') {
                             await fb.setDoc(roomRef, {
-                                roomId,
+                                roomId: cloudDocId(roomId),
                                 snapshot,
-                                appVersion: APP_VERSION,
-                                schemaVersion: SCHEMA_VERSION,
                                 updatedAt: Date.now(),
-                                updatedBy: currentUser.uid,
-                                updatedByClient: clientId
+                                updatedBy: currentUser.uid
                             });
                             changedFields = CLOUD_SNAPSHOT_FIELDS.slice();
                         } else {
@@ -1547,13 +1544,10 @@
                     }
                 } else {
                     await fb.setDoc(roomRef, {
-                        roomId,
+                        roomId: cloudDocId(roomId),
                         snapshot,
-                        appVersion: APP_VERSION,
-                        schemaVersion: SCHEMA_VERSION,
                         updatedAt: Date.now(),
-                        updatedBy: currentUser.uid,
-                        updatedByClient: clientId
+                        updatedBy: currentUser.uid
                     }, { merge: true });
                 }
 
