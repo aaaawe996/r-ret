@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>みんなで雪合戦</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: linear-gradient(180deg, #16324f 0%, #27567d 45%, #7fb2d9 100%);
+    color: #17324a; min-height: 100vh; padding: 12px;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; }
+  header { text-align: center; color: #fff; margin: 6px 0 12px; text-shadow: 0 2px 8px rgba(0,40,80,.45); }
+  header h1 { margin: 0; font-size: clamp(26px, 6vw, 42px); letter-spacing: .06em; }
+  header p { margin: 4px 0 0; font-size: 14px; opacity: .92; }
+  .card {
+    background: rgba(255,255,255,.94); border-radius: 20px; padding: 18px;
+    box-shadow: 0 12px 32px rgba(10,40,70,.35);
+  }
+  .hidden { display: none !important; }
+  label { display: block; font-size: 13px; font-weight: 700; margin: 12px 0 6px; color: #33566f; }
+  input[type="text"] {
+    width: 100%; padding: 12px 14px; font-size: 17px; border: 2px solid #b9d4e8;
+    border-radius: 12px; outline: none; background: #f4faff; color: #17324a;
+  }
+  input[type="text"]:focus { border-color: #4a90c4; background: #fff; }
+  #roomCodeInput { text-transform: uppercase; letter-spacing: .25em; text-align: center; font-weight: 800; }
+  .colors { display: flex; gap: 10px; flex-wrap: wrap; }
+  .colorBtn {
+    width: 42px; height: 42px; border-radius: 50%; border: 3px solid #fff;
+    box-shadow: 0 0 0 2px #b9d4e8; cursor: pointer; padding: 0;
+  }
+  .colorBtn.selected { box-shadow: 0 0 0 3px #17324a; transform: scale(1.12); }
+  button {
+    font-family: inherit; font-weight: 800; border: none; border-radius: 999px;
+    padding: 12px 20px; font-size: 16px; cursor: pointer; transition: transform .08s, opacity .15s;
+  }
+  button:active { transform: scale(.96); }
+  button:disabled { opacity: .45; cursor: default; }
+  .primary { background: #e4572e; color: #fff; box-shadow: 0 5px 0 #b23c1a; width: 100%; margin-top: 18px; font-size: 18px; }
+  .secondary { background: #2e7fb8; color: #fff; box-shadow: 0 5px 0 #1d5a85; width: 100%; }
+  .ghost { background: #e7f2fa; color: #27567d; box-shadow: none; }
+  .joinRow { display: flex; gap: 10px; margin-top: 6px; }
+  .joinRow input { flex: 1; }
+  .joinRow button { width: auto; white-space: nowrap; }
+  .divider { display: flex; align-items: center; gap: 12px; color: #7d9db4; font-size: 13px; margin: 20px 0 4px; }
+  .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: #cfe2f0; }
+  .howto { margin-top: 16px; background: #f0f7fc; border-radius: 14px; padding: 12px 16px; font-size: 14px; line-height: 1.75; }
+  .howto b { color: #1d5a85; }
+  #lobbyStatus, #gameStatus { font-size: 14px; min-height: 1.4em; margin-top: 12px; text-align: center; font-weight: 700; }
+  .error { color: #c0392b; }
+  .ok { color: #1e8449; }
+
+  .topbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .roomBadge {
+    background: #17324a; color: #fff; border-radius: 999px; padding: 8px 16px;
+    font-weight: 800; letter-spacing: .12em; font-size: 15px;
+  }
+  .topbar button { padding: 9px 16px; font-size: 14px; }
+  .spacer { flex: 1; }
+  #playerCount { font-weight: 800; color: #27567d; font-size: 14px; }
+
+  .stage { position: relative; border-radius: 18px; overflow: hidden; box-shadow: inset 0 0 0 3px rgba(255,255,255,.7), 0 8px 24px rgba(10,40,70,.3); }
+  canvas { display: block; width: 100%; aspect-ratio: 8 / 5; touch-action: none; background: #dceefb; }
+  #winBanner {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; background: rgba(23,50,74,.55); color: #fff;
+    text-align: center; padding: 20px;
+  }
+  #winBanner .big { font-size: clamp(26px, 6vw, 44px); font-weight: 900; text-shadow: 0 3px 10px rgba(0,0,0,.4); }
+  #winBanner button { background: #e4572e; color: #fff; box-shadow: 0 5px 0 #b23c1a; font-size: 18px; }
+  #joyBase {
+    position: absolute; left: 18px; bottom: 18px; width: 112px; height: 112px; border-radius: 50%;
+    background: rgba(255,255,255,.28); border: 2px solid rgba(255,255,255,.65); pointer-events: none;
+  }
+  #joyKnob {
+    position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
+    background: rgba(255,255,255,.85); transform: translate(-50%,-50%); box-shadow: 0 3px 10px rgba(0,40,80,.35);
+  }
+  #throwBtn {
+    position: absolute; right: 18px; bottom: 22px; width: 92px; height: 92px; border-radius: 50%;
+    background: #e4572e; color: #fff; font-size: 17px; box-shadow: 0 6px 0 #b23c1a; line-height: 1.25;
+  }
+  #throwBtn.cooling { opacity: .45; }
+  @media (hover: hover) and (pointer: fine) {
+    #joyBase, #throwBtn { display: none; }
+  }
+  .below { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+  .panel { flex: 1 1 280px; background: rgba(255,255,255,.94); border-radius: 16px; padding: 12px 16px; box-shadow: 0 8px 20px rgba(10,40,70,.25); }
+  .panel h2 { margin: 0 0 8px; font-size: 15px; color: #27567d; }
+  #scoreboard { list-style: none; margin: 0; padding: 0; font-size: 15px; }
+  #scoreboard li { display: flex; align-items: center; gap: 8px; padding: 5px 2px; border-bottom: 1px dashed #d6e7f3; }
+  #scoreboard li:last-child { border-bottom: none; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #b9d4e8; flex: none; }
+  .scoreNum { margin-left: auto; font-weight: 900; color: #e4572e; }
+  .controls { font-size: 13.5px; line-height: 1.8; color: #33566f; }
+  .btnRow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .btnRow button { padding: 9px 15px; font-size: 14px; }
+  footer { text-align: center; color: rgba(255,255,255,.85); font-size: 12px; margin: 14px 0 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>❄ みんなで雪合戦 ❄</h1>
+    <p>ルームコードを送って、友だちと雪玉バトル！ 先に10点で優勝です</p>
+  </header>
+
+  <section id="lobby" class="card">
+    <label for="nameInput">なまえ</label>
+    <input type="text" id="nameInput" maxlength="10" placeholder="例：はやし">
+    <label>マフラーの色</label>
+    <div class="colors" id="colorRow"></div>
+
+    <button id="createBtn" class="primary">新しいルームを作る</button>
+
+    <div class="divider">友だちのルームに入る</div>
+    <div class="joinRow">
+      <input type="text" id="roomCodeInput" maxlength="5" placeholder="コード">
+      <button id="joinBtn" class="secondary">参加する</button>
+    </div>
+
+    <div class="divider">ひとりで練習</div>
+    <button id="practiceBtn" class="secondary">CPUと練習する</button>
+
+    <div id="lobbyStatus"></div>
+
+    <div class="howto">
+      <b>遊び方</b><br>
+      ・雪玉を当てると <b>1点</b>、3回当たると雪だるまになって少し休憩<br>
+      ・雪の砦（まるい雪山）の陰に隠れると雪玉を防げます<br>
+      ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
+      ・スマホ：<b>左のスティック</b>で移動、<b>投げるボタン</b>か画面右側タップで投げる
+    </div>
+  </section>
+
+  <section id="game" class="hidden">
+    <div class="topbar">
+      <span class="roomBadge" id="roomBadge">ルーム ----</span>
+      <button id="copyBtn" class="ghost">招待リンクをコピー</button>
+      <span class="spacer"></span>
+      <span id="playerCount"></span>
+      <button id="leaveBtn" class="ghost">退出</button>
+    </div>
+
+    <div class="stage">
+      <canvas id="cv" width="960" height="600"></canvas>
+      <div id="joyBase"><div id="joyKnob"></div></div>
+      <button id="throwBtn">雪玉を<br>投げる</button>
+      <div id="winBanner" class="hidden">
+        <div class="big" id="winText">優勝！</div>
+        <button id="againBtn">もう一度あそぶ</button>
+      </div>
+    </div>
+    <div id="gameStatus"></div>
+
+    <div class="below">
+      <div class="panel">
+        <h2>🏆 スコア（先に10点で優勝）</h2>
+        <ul id="scoreboard"></ul>
+      </div>
+      <div class="panel">
+        <h2>操作と設定</h2>
+        <div class="controls">
+          PC：WASD／矢印キーで移動、マウスで狙ってクリック（またはスペース）<br>
+          スマホ：左スティックで移動、ボタン／右側タップで投げる
+        </div>
+        <div class="btnRow">
+          <button id="addBotBtn" class="ghost">CPUを追加</button>
+          <button id="removeBotBtn" class="ghost">CPUを減らす</button>
+          <button id="resetBtn" class="ghost">スコアをリセット</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>みんなで雪合戦 <span id="version"></span></footer>
+</div>
+
+<script type="module">
+const APP_VERSION = 'v2026.12.20-1';
+document.getElementById('version').textContent = APP_VERSION;
+
+// ルーレットと同じFirebase・同じ保存先を使う
+// （Firestoreルールがこのコレクションだけを許可しているため。
+//   ドキュメントIDに snow1__ を付けてルーレットのルームとは分ける）
+const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyAkYM6xVH054dIgEhqt679GImCUDZrHbGA",
+            authDomain: "lu-retto-226d4.firebaseapp.com",
+            projectId: "lu-retto-226d4",
+            storageBucket: "lu-retto-226d4.firebasestorage.app",
+            messagingSenderId: "30246700440",
+            appId: "1:30246700440:web:f6645bd2952187223217ed",
+            measurementId: "G-FYPGNDWQMD"
+        };
+const ROOM_COLLECTION = 'roulette_rooms';
+const DOC_PREFIX = 'snow1__';
+const APP_ID_PATH = 'public-roulette-app';
+
+const W = 960, H = 600;
+const PLAYER_R = 19;
+const BALL_R = 7;
+const BALL_SPEED = 540;
+const BALL_LIFE = 1300;
+const THROW_COOLDOWN = 550;
+const WIN_SCORE = 10;
+const SEND_INTERVAL = 280;
+const HEARTBEAT = 2500;
+const STALE_MS = 9000;
+
+const FORTS = [
+  { x: 240, y: 175, r: 54 },
+  { x: 720, y: 425, r: 54 },
+  { x: 480, y: 300, r: 46 },
+  { x: 235, y: 430, r: 38 },
+  { x: 725, y: 170, r: 38 },
+];
+const SPAWNS = [
+  { x: 90, y: 90 }, { x: 870, y: 90 }, { x: 90, y: 510 }, { x: 870, y: 510 },
+  { x: 480, y: 80 }, { x: 480, y: 520 }, { x: 80, y: 300 }, { x: 880, y: 300 },
+];
+const COLORS = ['#e4572e', '#2e7fb8', '#27ae60', '#8e44ad', '#e84393', '#f39c12', '#16a085', '#c0392b'];
+const BOT_NAMES = ['ゆきだるま', 'こおり', 'しもばしら', 'つらら', 'ふぶき'];
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const dist2 = (ax, ay, bx, by) => (ax - bx) * (ax - bx) + (ay - by) * (ay - by);
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+
+// ---------- 自分の情報 ----------
+function makeId(prefix) {
+  return prefix + Math.random().toString(36).slice(2, 9);
+}
+let myId = sessionStorage.getItem('snow_pid');
+if (!myId) { myId = makeId('p'); sessionStorage.setItem('snow_pid', myId); }
+
+let myColor = localStorage.getItem('snow_color') || COLORS[0];
+$('nameInput').value = localStorage.getItem('snow_name') || '';
+const colorRow = $('colorRow');
+COLORS.forEach((c) => {
+  const b = document.createElement('button');
+  b.className = 'colorBtn' + (c === myColor ? ' selected' : '');
+  b.style.background = c;
+  b.setAttribute('aria-label', '色 ' + c);
+  b.onclick = () => {
+    myColor = c;
+    localStorage.setItem('snow_color', c);
+    colorRow.querySelectorAll('.colorBtn').forEach((el) => el.classList.remove('selected'));
+    b.classList.add('selected');
+  };
+  colorRow.appendChild(b);
+});
+
+const urlRoom = (new URLSearchParams(location.search).get('room') || '').toUpperCase();
+if (urlRoom) $('roomCodeInput').value = urlRoom;
+
+// ---------- ゲーム状態 ----------
+let mode = 'lobby'; // lobby | online | local
+let roomCode = '';
+let fb = null, db = null, auth = null, myUid = null, roomRef = null, unsubscribe = null, firebaseApp = null;
+let firstSnapshot = true;
+let lastResetAt = 0;
+let winShownForReset = -1;
+
+function newFighter(id, name, color, spawn) {
+  return {
+    id, name, color,
+    x: spawn.x, y: spawn.y, vx: 0, vy: 0, dirX: 1, dirY: 0,
+    hp: 3, score: 0, deaths: 0, alive: true,
+    respawnAt: 0, invulnUntil: 0, lastThrowAt: 0,
+    lastHit: null, throws: [], bot: false, owner: null,
+  };
+}
+let me = null;
+const myBots = new Map();   // id -> fighter（自分が動かすCPU）
+const remote = new Map();   // id -> { data, dx, dy, seenAt }
+let balls = [];
+let splashes = [];
+const seenThrows = new Set();
+const scoredHits = new Set();
+const cleanedStale = new Set();
+
+function randomSpawn() {
+  const s = pick(SPAWNS);
+  return { x: s.x + rand(-25, 25), y: s.y + rand(-25, 25) };
+}
+
+// ---------- Firebase ----------
+async function ensureFirebase() {
+  if (fb && myUid) return true;
+  const [appMod, authMod, fsMod] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js'),
+  ]);
+  fb = {
+    initializeApp: appMod.initializeApp,
+    getAuth: authMod.getAuth,
+    signInAnonymously: authMod.signInAnonymously,
+    getFirestore: fsMod.getFirestore,
+    doc: fsMod.doc, getDoc: fsMod.getDoc, setDoc: fsMod.setDoc,
+    updateDoc: fsMod.updateDoc, onSnapshot: fsMod.onSnapshot,
+    deleteField: fsMod.deleteField,
+  };
+  if (!firebaseApp) firebaseApp = fb.initializeApp(FIREBASE_CONFIG);
+  auth = fb.getAuth(firebaseApp);
+  db = fb.getFirestore(firebaseApp);
+  if (!auth.currentUser) await fb.signInAnonymously(auth);
+  myUid = auth.currentUser.uid;
+  return true;
+}
+function docRefFor(code) {
+  return fb.doc(db, 'artifacts', APP_ID_PATH, 'public', 'data', ROOM_COLLECTION, DOC_PREFIX + code);
+}
+
+// 書き込む項目はルーレットと同じ4項目だけ（ルール互換のため）
+function entryOf(f) {
+  return {
+    n: f.name, c: f.color,
+    x: Math.round(f.x), y: Math.round(f.y),
+    vx: Math.round(f.vx), vy: Math.round(f.vy),
+    dx: Math.round(f.dirX * 100) / 100, dy: Math.round(f.dirY * 100) / 100,
+    hp: f.hp, sc: f.score, dth: f.deaths, al: f.alive,
+    lh: f.lastHit, th: f.throws.slice(-4),
+    bot: !!f.bot, owner: f.owner || null,
+    t: Date.now(),
+  };
+}
+
+let sendTimer = null, lastSentAt = 0, sendQueued = false;
+function requestSend(immediate) {
+  if (mode !== 'online' || !roomRef) return;
+  const now = Date.now();
+  const wait = immediate ? Math.max(0, 130 - (now - lastSentAt)) : SEND_INTERVAL;
+  if (sendTimer) { if (!immediate) return; clearTimeout(sendTimer); }
+  sendTimer = setTimeout(sendState, wait);
+}
+async function sendState() {
+  sendTimer = null;
+  if (mode !== 'online' || !roomRef || !me) return;
+  if (sendQueued) return;
+  sendQueued = true;
+  lastSentAt = Date.now();
+  const payload = { updatedAt: Date.now(), updatedBy: myUid };
+  payload['snapshot.players.' + me.id] = entryOf(me);
+  myBots.forEach((b) => { payload['snapshot.players.' + b.id] = entryOf(b); });
+  try {
+    await fb.updateDoc(roomRef, payload);
+  } catch (e) {
+    if (e && (e.code === 'not-found' || e.code === 'invalid-argument')) {
+      try {
+        const players = {};
+        players[me.id] = entryOf(me);
+        myBots.forEach((b) => { players[b.id] = entryOf(b); });
+        await fb.setDoc(roomRef, {
+          roomId: DOC_PREFIX + roomCode,
+          snapshot: { meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt }, players },
+          updatedAt: Date.now(), updatedBy: myUid,
+        }, { merge: true });
+      } catch (e2) { showGameStatus('同期エラー: ' + (e2.code || e2.message), true); }
+    } else {
+      showGameStatus('同期エラー: ' + (e.code || e.message), true);
+    }
+  } finally {
+    sendQueued = false;
+  }
+}
+setInterval(() => { if (mode === 'online') requestSend(false); }, HEARTBEAT);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && mode === 'online') requestSend(true);
+});
+
+// ---------- ルーム作成・参加 ----------
+function setLobbyStatus(msg, isError) {
+  const el = $('lobbyStatus');
+  el.textContent = msg;
+  el.className = isError ? 'error' : 'ok';
+}
+function showGameStatus(msg, isError) {
+  const el = $('gameStatus');
+  el.textContent = msg;
+  el.className = isError ? 'error' : 'ok';
+}
+function myName() {
+  const n = $('nameInput').value.trim().slice(0, 10) || 'ななし';
+  localStorage.setItem('snow_name', n);
+  return n;
+}
+function genCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < 5; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return s;
+}
+function setBusy(busy) {
+  ['createBtn', 'joinBtn', 'practiceBtn'].forEach((id) => { $(id).disabled = busy; });
+}
+
+async function createRoom() {
+  setBusy(true);
+  setLobbyStatus('ルームを作っています…');
+  try {
+    await ensureFirebase();
+    let code = '', created = false;
+    for (let i = 0; i < 6 && !created; i++) {
+      code = genCode();
+      const ref = docRefFor(code);
+      const snap = await fb.getDoc(ref);
+      if (!snap.exists()) {
+        me = newFighter(myId, myName(), myColor, randomSpawn());
+        lastResetAt = Date.now();
+        await fb.setDoc(ref, {
+          roomId: DOC_PREFIX + code,
+          snapshot: {
+            meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt },
+            players: { [me.id]: entryOf(me) },
+          },
+          updatedAt: Date.now(), updatedBy: myUid,
+        });
+        created = true;
+      }
+    }
+    if (!created) throw new Error('コードを作れませんでした。もう一度お試しください');
+    startOnline(code);
+  } catch (e) {
+    console.warn(e);
+    setLobbyStatus('作成できませんでした: ' + (e.code || e.message), true);
+  } finally { setBusy(false); }
+}
+
+async function joinRoom() {
+  const code = $('roomCodeInput').value.trim().toUpperCase();
+  if (!code) { setLobbyStatus('ルームコードを入れてください', true); return; }
+  setBusy(true);
+  setLobbyStatus('ルームに入っています…');
+  try {
+    await ensureFirebase();
+    const ref = docRefFor(code);
+    const snap = await fb.getDoc(ref);
+    if (!snap.exists()) {
+      setLobbyStatus('そのコードのルームが見つかりません。コードを確認してください', true);
+      return;
+    }
+    const data = snap.data();
+    if (!data.snapshot || !data.snapshot.meta || data.snapshot.meta.game !== 'snow') {
+      setLobbyStatus('そのコードは雪合戦のルームではありません', true);
+      return;
+    }
+    me = newFighter(myId, myName(), myColor, randomSpawn());
+    startOnline(code);
+  } catch (e) {
+    console.warn(e);
+    setLobbyStatus('参加できませんでした: ' + (e.code || e.message), true);
+  } finally { setBusy(false); }
+}
+
+function startOnline(code) {
+  mode = 'online';
+  roomCode = code;
+  roomRef = docRefFor(code);
+  firstSnapshot = true;
+  remote.clear(); balls = []; splashes = [];
+  seenThrows.clear(); scoredHits.clear(); cleanedStale.clear();
+  myBots.clear();
+  $('lobby').classList.add('hidden');
+  $('game').classList.remove('hidden');
+  $('roomBadge').textContent = 'ルーム ' + code;
+  $('copyBtn').classList.remove('hidden');
+  history.replaceState(null, '', location.pathname + '?room=' + code);
+  showGameStatus('接続しました。招待リンクを友だちに送ってくださいね');
+  unsubscribe = fb.onSnapshot(roomRef, (snap) => {
+    if (!snap.exists()) return;
+    const data = snap.data();
+    if (data && data.snapshot) applySnapshot(data.snapshot);
+  }, (err) => {
+    showGameStatus('同期エラー: ' + (err.code || err.message), true);
+  });
+  requestSend(true);
+  updateScoreboard();
+}
+
+function startPractice() {
+  mode = 'local';
+  roomCode = '';
+  me = newFighter(myId, myName(), myColor, randomSpawn());
+  remote.clear(); balls = []; splashes = [];
+  seenThrows.clear(); scoredHits.clear(); myBots.clear();
+  lastResetAt = Date.now();
+  $('lobby').classList.add('hidden');
+  $('game').classList.remove('hidden');
+  $('roomBadge').textContent = 'CPUと練習中';
+  $('copyBtn').classList.add('hidden');
+  for (let i = 0; i < 3; i++) addBot();
+  showGameStatus('CPU相手の練習です。慣れたらルームを作って友だちを呼んでくださいね');
+  updateScoreboard();
+}
+
+async function leaveRoom() {
+  if (mode === 'online' && roomRef) {
+    try {
+      const payload = { updatedAt: Date.now(), updatedBy: myUid };
+      payload['snapshot.players.' + me.id] = fb.deleteField();
+      myBots.forEach((b) => { payload['snapshot.players.' + b.id] = fb.deleteField(); });
+      await fb.updateDoc(roomRef, payload);
+    } catch (e) { /* 退出できなくても一定時間で消えます */ }
+  }
+  if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+  mode = 'lobby';
+  roomRef = null;
+  myBots.clear(); remote.clear(); balls = [];
+  $('game').classList.add('hidden');
+  $('lobby').classList.remove('hidden');
+  $('winBanner').classList.add('hidden');
+  history.replaceState(null, '', location.pathname);
+  setLobbyStatus('');
+}
+
+// ---------- 受信 ----------
+function applySnapshot(snapshot) {
+  const meta = snapshot.meta || {};
+  if (typeof meta.resetAt === 'number') {
+    if (firstSnapshot) {
+      lastResetAt = meta.resetAt;
+    } else if (meta.resetAt > lastResetAt) {
+      lastResetAt = meta.resetAt;
+      applyReset();
+    }
+  }
+  const players = snapshot.players || {};
+  const now = Date.now();
+  Object.keys(players).forEach((id) => {
+    if (id === me.id || myBots.has(id)) return;
+    const e = players[id];
+    if (!e || typeof e.x !== 'number') return;
+    let r = remote.get(id);
+    if (!r) {
+      r = { data: e, dx: e.x, dy: e.y, seenAt: now };
+      remote.set(id, r);
+    } else {
+      if (dist2(r.dx, r.dy, e.x, e.y) > 220 * 220) { r.dx = e.x; r.dy = e.y; }
+      r.data = e;
+      r.seenAt = now;
+    }
+    // 雪玉の発射イベントを取り込む
+    (e.th || []).forEach((t) => {
+      if (seenThrows.has(t.i)) return;
+      seenThrows.add(t.i);
+      if (firstSnapshot) return;
+      const age = clamp(now - t.t, 0, 500);
+      if (now - t.t > BALL_LIFE) return;
+      balls.push({
+        id: t.i, owner: id,
+        x: t.x + t.vx * age / 1000, y: t.y + t.vy * age / 1000,
+        vx: t.vx, vy: t.vy, born: t.t,
+      });
+    });
+    // 自分（または自分のCPU）の得点判定
+    if (e.lh && e.lh.b) {
+      if (firstSnapshot) {
+        scoredHits.add(e.lh.b);
+      } else if (!scoredHits.has(e.lh.b)) {
+        const scorer = e.lh.by === me.id ? me : myBots.get(e.lh.by);
+        if (scorer) {
+          scoredHits.add(e.lh.b);
+          scorer.score += 1;
+          addSplash(e.x, e.y, '#ffffff');
+          requestSend(true);
+          updateScoreboard();
+          checkWin();
+        }
+      }
+      // 当たった雪玉は消す
+      balls = balls.filter((b) => b.id !== e.lh.b);
+    }
+  });
+  firstSnapshot = false;
+  updateScoreboard();
+  checkWin();
+}
+
+function applyReset() {
+  const resetFighter = (f) => {
+    f.score = 0; f.deaths = 0; f.hp = 3; f.alive = true;
+    const s = randomSpawn(); f.x = s.x; f.y = s.y;
+    f.invulnUntil = Date.now() + 1500;
+    f.lastHit = null; f.throws = [];
+  };
+  resetFighter(me);
+  myBots.forEach(resetFighter);
+  balls = [];
+  $('winBanner').classList.add('hidden');
+  winShownForReset = -1;
+  showGameStatus('スコアをリセットしました。新しい勝負の始まりです！');
+  requestSend(true);
+  updateScoreboard();
+}
+
+async function requestReset() {
+  if (mode === 'local') {
+    lastResetAt = Date.now();
+    applyReset();
+    return;
+  }
+  if (mode !== 'online' || !roomRef) return;
+  try {
+    await fb.updateDoc(roomRef, {
+      'snapshot.meta.resetAt': Date.now(),
+      updatedAt: Date.now(), updatedBy: myUid,
+    });
+  } catch (e) {
+    showGameStatus('リセットできませんでした: ' + (e.code || e.message), true);
+  }
+}
+
+// ---------- CPU ----------
+let botCounter = 0;
+function addBot() {
+  if (myBots.size >= 5) { showGameStatus('CPUは5人までです', true); return; }
+  botCounter += 1;
+  const id = 'bot_' + myId.slice(1) + '_' + botCounter;
+  const usedNames = new Set([...myBots.values()].map((b) => b.name));
+  const name = BOT_NAMES.find((n) => !usedNames.has(n)) || ('CPU' + botCounter);
+  const bot = newFighter(id, name, COLORS[(botCounter + 2) % COLORS.length], randomSpawn());
+  bot.bot = true;
+  bot.owner = myId;
+  bot.ai = { strafeDir: Math.random() < 0.5 ? -1 : 1, strafeUntil: 0, nextThrow: Date.now() + rand(800, 2000) };
+  myBots.set(id, bot);
+  requestSend(true);
+  updateScoreboard();
+}
+async function removeBot() {
+  const ids = [...myBots.keys()];
+  if (!ids.length) return;
+  const id = ids[ids.length - 1];
+  myBots.delete(id);
+  if (mode === 'online' && roomRef) {
+    try {
+      const payload = { updatedAt: Date.now(), updatedBy: myUid };
+      payload['snapshot.players.' + id] = fb.deleteField();
+      await fb.updateDoc(roomRef, payload);
+    } catch (e) { /* 一定時間で消えます */ }
+  }
+  updateScoreboard();
+}
+
+// ---------- 一覧・スコア ----------
+function activeRemote() {
+  const now = Date.now();
+  const list = [];
+  remote.forEach((r, id) => {
+    if (now - r.seenAt <= STALE_MS) list.push({ id, r });
+  });
+  return list;
+}
+function allFightersView() {
+  // 表示・判定用の統一リスト
+  const list = [];
+  if (me) list.push({ id: me.id, name: me.name, color: me.color, x: me.x, y: me.y, dirX: me.dirX, dirY: me.dirY, hp: me.hp, score: me.score, alive: me.alive, invuln: Date.now() < me.invulnUntil, bot: false, isMe: true, t: Date.now() });
+  myBots.forEach((b) => list.push({ id: b.id, name: b.name, color: b.color, x: b.x, y: b.y, dirX: b.dirX, dirY: b.dirY, hp: b.hp, score: b.score, alive: b.alive, invuln: Date.now() < b.invulnUntil, bot: true, isMe: false, t: Date.now() }));
+  activeRemote().forEach(({ id, r }) => {
+    const e = r.data;
+    list.push({ id, name: e.n || 'ななし', color: e.c || '#888', x: r.dx, y: r.dy, dirX: e.dx || 1, dirY: e.dy || 0, hp: e.hp, score: e.sc || 0, alive: e.al !== false, invuln: false, bot: !!e.bot, isMe: false, t: e.t || 0 });
+  });
+  return list;
+}
+function updateScoreboard() {
+  if (!me) return;
+  const list = allFightersView().sort((a, b) => b.score - a.score);
+  $('playerCount').textContent = list.length + '人で対戦中';
+  const ul = $('scoreboard');
+  ul.innerHTML = '';
+  list.forEach((p) => {
+    const li = document.createElement('li');
+    const dot = document.createElement('span');
+    dot.className = 'dot'; dot.style.background = p.color;
+    const name = document.createElement('span');
+    name.textContent = p.name + (p.isMe ? '（あなた）' : '') + (p.bot ? ' 🤖' : '') + (p.alive ? '' : ' 💤');
+    const hearts = document.createElement('span');
+    hearts.textContent = '❤'.repeat(clamp(p.hp, 0, 3));
+    hearts.style.fontSize = '11px';
+    const sc = document.createElement('span');
+    sc.className = 'scoreNum'; sc.textContent = p.score + '点';
+    li.append(dot, name, hearts, sc);
+    ul.appendChild(li);
+  });
+}
+setInterval(() => { if (mode !== 'lobby') updateScoreboard(); }, 1500);
+
+function checkWin() {
+  if (mode === 'lobby' || winShownForReset === lastResetAt) return;
+  // リセット直後は古いスコアが残っていることがあるので、リセット後に更新された人だけ見る
+  const winner = allFightersView().find((p) => p.score >= WIN_SCORE && p.t > lastResetAt);
+  if (winner) {
+    winShownForReset = lastResetAt;
+    $('winText').textContent = '🏆 ' + winner.name + ' さんの優勝！';
+    $('winBanner').classList.remove('hidden');
+  }
+}
+
+// ---------- 入力 ----------
+const keys = {};
+let mouse = { x: W / 2 + 100, y: H / 2, active: false };
+let joy = { active: false, id: null, dx: 0, dy: 0 };
+const cv = $('cv');
+const ctx = cv.getContext('2d');
+
+window.addEventListener('keydown', (e) => {
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+  keys[e.key.toLowerCase()] = true;
+  if (e.key === ' ' && mode !== 'lobby') throwBall(me, aimDir());
+});
+window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+
+function canvasPos(e) {
+  const rect = cv.getBoundingClientRect();
+  return {
+    x: (e.clientX - rect.left) / rect.width * W,
+    y: (e.clientY - rect.top) / rect.height * H,
+  };
+}
+cv.addEventListener('pointermove', (e) => {
+  const p = canvasPos(e);
+  if (e.pointerType === 'mouse') { mouse.x = p.x; mouse.y = p.y; mouse.active = true; }
+  if (joy.active && e.pointerId === joy.id) updateJoy(p);
+});
+cv.addEventListener('pointerdown', (e) => {
+  if (mode === 'lobby' || !me) return;
+  const p = canvasPos(e);
+  if (e.pointerType !== 'mouse' && p.x < W * 0.42) {
+    joy.active = true; joy.id = e.pointerId;
+    updateJoy(p);
+  } else {
+    mouse.x = p.x; mouse.y = p.y; mouse.active = true;
+    const d = norm(p.x - me.x, p.y - me.y);
+    throwBall(me, d);
+  }
+});
+function endPointer(e) {
+  if (joy.active && e.pointerId === joy.id) {
+    joy.active = false; joy.dx = 0; joy.dy = 0;
+    $('joyKnob').style.transform = 'translate(-50%,-50%)';
+  }
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
+
+function updateJoy(p) {
+  // スティックの中心は画面左下（論理座標に換算した目安）
+  const rect = cv.getBoundingClientRect();
+  const cx = 18 + 56, cy = rect.height - 18 - 56;
+  const px = p.x / W * rect.width, py = p.y / H * rect.height;
+  let dx = (px - cx) / 46, dy = (py - cy) / 46;
+  const len = Math.hypot(dx, dy);
+  if (len > 1) { dx /= len; dy /= len; }
+  joy.dx = dx; joy.dy = dy;
+  $('joyKnob').style.transform = `translate(calc(-50% + ${dx * 32}px), calc(-50% + ${dy * 32}px))`;
+}
+$('throwBtn').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (me) throwBall(me, { x: me.dirX, y: me.dirY });
+});
+
+function norm(x, y) {
+  const len = Math.hypot(x, y) || 1;
+  return { x: x / len, y: y / len };
+}
+function aimDir() {
+  if (mouse.active) return norm(mouse.x - me.x, mouse.y - me.y);
+  return { x: me.dirX, y: me.dirY };
+}
+
+// ---------- 投げる・当たる ----------
+function throwBall(f, dir) {
+  const now = Date.now();
+  if (!f || !f.alive || now - f.lastThrowAt < THROW_COOLDOWN) return false;
+  if (winShownForReset === lastResetAt && mode !== 'lobby') return false;
+  f.lastThrowAt = now;
+  f.dirX = dir.x; f.dirY = dir.y;
+  const t = {
+    i: makeId('b'), t: now,
+    x: Math.round(f.x + dir.x * (PLAYER_R + 8)),
+    y: Math.round(f.y + dir.y * (PLAYER_R + 8)),
+    vx: Math.round(dir.x * BALL_SPEED),
+    vy: Math.round(dir.y * BALL_SPEED),
+  };
+  f.throws.push(t);
+  if (f.throws.length > 6) f.throws = f.throws.slice(-6);
+  seenThrows.add(t.i);
+  balls.push({ id: t.i, owner: f.id, x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now });
+  if (f === me || myBots.has(f.id)) requestSend(true);
+  return true;
+}
+
+function addSplash(x, y, color) {
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2, sp = rand(40, 190);
+    splashes.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, born: Date.now(), color });
+  }
+}
+
+function takeHit(f, ball) {
+  const now = Date.now();
+  if (!f.alive || now < f.invulnUntil) return false;
+  f.hp -= 1;
+  f.lastHit = { b: ball.id, by: ball.owner, t: now };
+  f.invulnUntil = now + 1000;
+  addSplash(f.x, f.y, '#ffffff');
+  // ノックバック
+  const d = norm(ball.vx, ball.vy);
+  f.x = clamp(f.x + d.x * 16, PLAYER_R, W - PLAYER_R);
+  f.y = clamp(f.y + d.y * 16, PLAYER_R, H - PLAYER_R);
+  if (f.hp <= 0) {
+    f.alive = false;
+    f.deaths += 1;
+    f.respawnAt = now + 2200;
+    addSplash(f.x, f.y, f.color);
+    if (f === me) showGameStatus('雪だるまになってしまった…少し休んで復活します');
+  } else if (f === me) {
+    showGameStatus('当たった！ 残り ❤' + f.hp);
+  }
+  // ローカル練習では得点をここで付ける（オンラインでは投げた側が付ける）
+  if (mode === 'local') {
+    const scorer = ball.owner === me.id ? me : myBots.get(ball.owner);
+    if (scorer && !scoredHits.has(ball.id)) {
+      scoredHits.add(ball.id);
+      scorer.score += 1;
+      updateScoreboard();
+      checkWin();
+    }
+  }
+  requestSend(true);
+  updateScoreboard();
+  return true;
+}
+
+function respawnIfNeeded(f) {
+  const now = Date.now();
+  if (!f.alive && now >= f.respawnAt) {
+    const s = randomSpawn();
+    f.x = s.x; f.y = s.y; f.hp = 3; f.alive = true;
+    f.invulnUntil = now + 1500;
+    requestSend(true);
+    updateScoreboard();
+  }
+}
+
+// ---------- 移動・物理 ----------
+function moveFighter(f, mx, my, dt, speed) {
+  const len = Math.hypot(mx, my);
+  if (len > 0.01) {
+    const s = Math.min(1, len);
+    f.vx = mx / (len || 1) * speed * s;
+    f.vy = my / (len || 1) * speed * s;
+    f.dirX = mx / (len || 1);
+    f.dirY = my / (len || 1);
+  } else {
+    f.vx = 0; f.vy = 0;
+  }
+  f.x = clamp(f.x + f.vx * dt, PLAYER_R, W - PLAYER_R);
+  f.y = clamp(f.y + f.vy * dt, PLAYER_R, H - PLAYER_R);
+  // 雪の砦にめり込まない
+  FORTS.forEach((fort) => {
+    const d2 = dist2(f.x, f.y, fort.x, fort.y);
+    const min = fort.r + PLAYER_R - 4;
+    if (d2 < min * min && d2 > 0.01) {
+      const d = Math.sqrt(d2);
+      f.x = fort.x + (f.x - fort.x) / d * min;
+      f.y = fort.y + (f.y - fort.y) / d * min;
+    }
+  });
+}
+
+function updateMe(dt) {
+  if (!me) return;
+  respawnIfNeeded(me);
+  if (!me.alive) { me.vx = 0; me.vy = 0; return; }
+  let mx = 0, my = 0;
+  if (keys['a'] || keys['arrowleft']) mx -= 1;
+  if (keys['d'] || keys['arrowright']) mx += 1;
+  if (keys['w'] || keys['arrowup']) my -= 1;
+  if (keys['s'] || keys['arrowdown']) my += 1;
+  if (joy.active) { mx += joy.dx; my += joy.dy; }
+  const beforeX = me.x, beforeY = me.y;
+  moveFighter(me, mx, my, dt, 225);
+  if (mouse.active) {
+    const d = norm(mouse.x - me.x, mouse.y - me.y);
+    me.dirX = d.x; me.dirY = d.y;
+  }
+  if (Math.abs(me.x - beforeX) > 0.5 || Math.abs(me.y - beforeY) > 0.5) requestSend(false);
+}
+
+function updateBots(dt) {
+  const now = Date.now();
+  const views = allFightersView();
+  myBots.forEach((bot) => {
+    respawnIfNeeded(bot);
+    if (!bot.alive) { bot.vx = 0; bot.vy = 0; return; }
+    const foes = views.filter((v) => v.id !== bot.id && v.alive);
+    if (!foes.length) { moveFighter(bot, 0, 0, dt, 0); return; }
+    foes.sort((a, b) => dist2(bot.x, bot.y, a.x, a.y) - dist2(bot.x, bot.y, b.x, b.y));
+    const target = foes[0];
+    const d = Math.sqrt(dist2(bot.x, bot.y, target.x, target.y));
+    const to = norm(target.x - bot.x, target.y - bot.y);
+    if (now > bot.ai.strafeUntil) {
+      bot.ai.strafeDir = Math.random() < 0.5 ? -1 : 1;
+      bot.ai.strafeUntil = now + rand(900, 2200);
+    }
+    let mx, my;
+    if (d > 300) { mx = to.x; my = to.y; }
+    else if (d < 165) { mx = -to.x * 0.8 + -to.y * bot.ai.strafeDir * 0.6; my = -to.y * 0.8 + to.x * bot.ai.strafeDir * 0.6; }
+    else { mx = -to.y * bot.ai.strafeDir; my = to.x * bot.ai.strafeDir; }
+    moveFighter(bot, mx, my, dt, 185);
+    bot.dirX = to.x; bot.dirY = to.y;
+    if (now >= bot.ai.nextThrow && d < 430) {
+      const spread = rand(-0.14, 0.14);
+      const cos = Math.cos(spread), sin = Math.sin(spread);
+      throwBall(bot, { x: to.x * cos - to.y * sin, y: to.x * sin + to.y * cos });
+      bot.ai.nextThrow = now + rand(1100, 2300);
+    }
+    requestSend(false);
+  });
+}
+
+function updateRemote(dt) {
+  const now = Date.now();
+  remote.forEach((r, id) => {
+    const e = r.data;
+    const age = clamp((now - (e.t || now)) / 1000, 0, 0.45);
+    const tx = e.x + (e.vx || 0) * age;
+    const ty = e.y + (e.vy || 0) * age;
+    const k = Math.min(1, dt * 9);
+    r.dx += (tx - r.dx) * k;
+    r.dy += (ty - r.dy) * k;
+    // 長く見えない参加者は掃除する（1回だけ）
+    if (mode === 'online' && roomRef && now - r.seenAt > 60000 && !cleanedStale.has(id)) {
+      cleanedStale.add(id);
+      const payload = { updatedAt: now, updatedBy: myUid };
+      payload['snapshot.players.' + id] = fb.deleteField();
+      fb.updateDoc(roomRef, payload).catch(() => {});
+      remote.delete(id);
+    }
+  });
+}
+
+function updateBalls(dt) {
+  const now = Date.now();
+  const kept = [];
+  for (const b of balls) {
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (now - b.born > BALL_LIFE || b.x < 0 || b.x > W || b.y < 0 || b.y > H) continue;
+    // 雪の砦に当たる
+    if (FORTS.some((f) => dist2(b.x, b.y, f.x, f.y) < (f.r - 2) * (f.r - 2))) {
+      addSplash(b.x, b.y, '#eaf6ff');
+      continue;
+    }
+    // 自分と自分のCPUへの当たり判定（被害者側が判定する）
+    let consumed = false;
+    if (me && b.owner !== me.id && dist2(b.x, b.y, me.x, me.y) < (PLAYER_R + BALL_R) ** 2) {
+      consumed = takeHit(me, b);
+    }
+    if (!consumed) {
+      for (const bot of myBots.values()) {
+        if (b.owner !== bot.id && dist2(b.x, b.y, bot.x, bot.y) < (PLAYER_R + BALL_R) ** 2) {
+          consumed = takeHit(bot, b);
+          if (consumed) break;
+        }
+      }
+    }
+    if (!consumed) kept.push(b);
+  }
+  balls = kept;
+  splashes = splashes.filter((s) => now - s.born < 550);
+  splashes.forEach((s) => { s.x += s.vx * dt; s.y += s.vy * dt; s.vy += 260 * dt; });
+}
+
+// ---------- 描画 ----------
+const snowflakes = Array.from({ length: 90 }, () => ({
+  x: Math.random() * W, y: Math.random() * H, r: rand(1, 3.2), sp: rand(18, 55), ph: rand(0, 6.28),
+}));
+const TREES = [
+  { x: 40, y: 46 }, { x: 130, y: 30 }, { x: 830, y: 34 }, { x: 922, y: 52 },
+  { x: 36, y: 556 }, { x: 128, y: 572 }, { x: 838, y: 570 }, { x: 924, y: 550 },
+  { x: 480, y: 26 }, { x: 300, y: 574 }, { x: 660, y: 26 },
+];
+
+function drawTree(x, y, s) {
+  ctx.fillStyle = '#6d4c2f';
+  ctx.fillRect(x - 3 * s, y + 12 * s, 6 * s, 10 * s);
+  ctx.fillStyle = '#2d6a4f';
+  [[0, -22, 15], [0, -8, 20], [0, 7, 25]].forEach(([ox, oy, r]) => {
+    ctx.beginPath();
+    ctx.moveTo(x + ox * s, y + (oy - r) * s);
+    ctx.lineTo(x + (ox - r) * s, y + (oy + r * 0.7) * s);
+    ctx.lineTo(x + (ox + r) * s, y + (oy + r * 0.7) * s);
+    ctx.closePath(); ctx.fill();
+  });
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  ctx.beginPath(); ctx.arc(x, y - 34 * s, 5 * s, 0, 6.29); ctx.fill();
+}
+
+function drawFort(f) {
+  ctx.fillStyle = 'rgba(90,140,180,.25)';
+  ctx.beginPath(); ctx.ellipse(f.x, f.y + f.r * 0.72, f.r * 1.02, f.r * 0.34, 0, 0, 6.29); ctx.fill();
+  const g = ctx.createRadialGradient(f.x - f.r * 0.35, f.y - f.r * 0.45, f.r * 0.15, f.x, f.y, f.r);
+  g.addColorStop(0, '#ffffff');
+  g.addColorStop(0.75, '#e3f1fc');
+  g.addColorStop(1, '#bcd9ef');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,170,210,.7)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  ctx.beginPath(); ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.42, f.r * 0.2, 0, 6.29); ctx.fill();
+}
+
+function drawFighter(p) {
+  const now = Date.now();
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  if (!p.alive) ctx.globalAlpha = 0.45;
+  else if (p.invuln && Math.floor(now / 130) % 2 === 0) ctx.globalAlpha = 0.55;
+  // 影
+  ctx.fillStyle = 'rgba(90,140,180,.3)';
+  ctx.beginPath(); ctx.ellipse(0, PLAYER_R * 0.95, PLAYER_R * 0.95, PLAYER_R * 0.36, 0, 0, 6.29); ctx.fill();
+  // 体（雪だるま）
+  const g = ctx.createRadialGradient(-6, -8, 4, 0, 0, PLAYER_R + 4);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#d7e9f7');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 4, PLAYER_R, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,170,210,.8)'; ctx.lineWidth = 1.6; ctx.stroke();
+  // 頭
+  ctx.beginPath(); ctx.arc(0, -PLAYER_R * 0.78, PLAYER_R * 0.62, 0, 6.29); ctx.fill(); ctx.stroke();
+  // 帽子
+  ctx.fillStyle = p.color;
+  ctx.beginPath(); ctx.arc(0, -PLAYER_R * 0.92, PLAYER_R * 0.64, Math.PI, 0); ctx.fill();
+  ctx.fillRect(-PLAYER_R * 0.72, -PLAYER_R * 0.98, PLAYER_R * 1.44, 5);
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(0, -PLAYER_R * 1.58, 5, 0, 6.29); ctx.fill();
+  // マフラー
+  ctx.fillStyle = p.color;
+  ctx.fillRect(-PLAYER_R * 0.62, -PLAYER_R * 0.34, PLAYER_R * 1.24, 7);
+  ctx.fillRect(PLAYER_R * 0.28, -PLAYER_R * 0.3, 7, 14);
+  // 目（向いている方向へ寄せる）
+  const ex = p.dirX * 3.5, ey = p.dirY * 2;
+  ctx.fillStyle = '#17324a';
+  ctx.beginPath(); ctx.arc(-4.5 + ex, -PLAYER_R * 0.82 + ey, 2.1, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.arc(4.5 + ex, -PLAYER_R * 0.82 + ey, 2.1, 0, 6.29); ctx.fill();
+  // にんじん鼻
+  ctx.fillStyle = '#e67e22';
+  ctx.beginPath();
+  ctx.moveTo(ex, -PLAYER_R * 0.72 + ey);
+  ctx.lineTo(ex + p.dirX * 9, -PLAYER_R * 0.68 + ey + p.dirY * 4);
+  ctx.lineTo(ex, -PLAYER_R * 0.6 + ey);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+
+  // 名前とHP
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.font = 'bold 13px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = 'rgba(255,255,255,.9)';
+  const label = p.name + (p.isMe ? ' ▼' : '');
+  ctx.strokeText(label, 0, -PLAYER_R - 22);
+  ctx.fillStyle = p.isMe ? '#c0392b' : '#17324a';
+  ctx.fillText(label, 0, -PLAYER_R - 22);
+  for (let i = 0; i < 3; i++) {
+    ctx.fillStyle = i < p.hp ? '#e84393' : 'rgba(160,180,200,.55)';
+    ctx.beginPath(); ctx.arc(-13 + i * 13, -PLAYER_R - 12, 4.4, 0, 6.29); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function draw() {
+  // 雪原
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#eaf6ff'); g.addColorStop(1, '#cfe8fa');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // 雪の模様
+  ctx.fillStyle = 'rgba(255,255,255,.55)';
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 173) % W, y = (i * 211) % H;
+    ctx.beginPath(); ctx.ellipse(x, y, 42, 13, 0.4, 0, 6.29); ctx.fill();
+  }
+  TREES.forEach((t) => drawTree(t.x, t.y, 0.9));
+  FORTS.forEach(drawFort);
+
+  if (mode === 'lobby') {
+    // ロビーの裏でも雪景色だけ描く
+  } else {
+    // 狙いの点線（自分）
+    if (me && me.alive && mouse.active) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(228,87,46,.55)';
+      ctx.setLineDash([4, 7]); ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(me.x + me.dirX * 30, me.y + me.dirY * 30);
+      ctx.lineTo(me.x + me.dirX * 78, me.y + me.dirY * 78);
+      ctx.stroke();
+      ctx.restore();
+    }
+    const views = allFightersView().sort((a, b) => a.y - b.y);
+    views.forEach(drawFighter);
+    // 雪玉
+    balls.forEach((b) => {
+      ctx.fillStyle = 'rgba(90,140,180,.3)';
+      ctx.beginPath(); ctx.ellipse(b.x, b.y + 9, BALL_R, 3.4, 0, 0, 6.29); ctx.fill();
+      const bg = ctx.createRadialGradient(b.x - 2, b.y - 2, 1, b.x, b.y, BALL_R + 1);
+      bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, '#bcd9ef');
+      ctx.fillStyle = bg;
+      ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R, 0, 6.29); ctx.fill();
+      ctx.strokeStyle = 'rgba(120,170,210,.9)'; ctx.lineWidth = 1.2; ctx.stroke();
+    });
+    // しぶき
+    const now = Date.now();
+    splashes.forEach((s) => {
+      ctx.globalAlpha = 1 - (now - s.born) / 550;
+      ctx.fillStyle = s.color;
+      ctx.beginPath(); ctx.arc(s.x, s.y, 3.4, 0, 6.29); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    // 自分の復活カウント
+    if (me && !me.alive) {
+      ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      const sec = Math.max(0, (me.respawnAt - now) / 1000).toFixed(1);
+      ctx.strokeText('復活まで ' + sec + ' 秒…', W / 2, 70);
+      ctx.fillStyle = '#27567d';
+      ctx.fillText('復活まで ' + sec + ' 秒…', W / 2, 70);
+    }
+  }
+
+  // 降る雪
+  ctx.fillStyle = 'rgba(255,255,255,.9)';
+  snowflakes.forEach((s) => {
+    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.29); ctx.fill();
+  });
+}
+
+// ---------- メインループ ----------
+let lastFrame = performance.now();
+function loop(nowMs) {
+  const dt = clamp((nowMs - lastFrame) / 1000, 0, 0.05);
+  lastFrame = nowMs;
+  snowflakes.forEach((s) => {
+    s.y += s.sp * dt;
+    s.x += Math.sin(nowMs / 900 + s.ph) * 14 * dt;
+    if (s.y > H + 4) { s.y = -4; s.x = Math.random() * W; }
+  });
+  if (mode !== 'lobby') {
+    updateMe(dt);
+    updateBots(dt);
+    updateRemote(dt);
+    updateBalls(dt);
+    // 投げるボタンのクールダウン表示
+    const cooling = me && Date.now() - me.lastThrowAt < THROW_COOLDOWN;
+    $('throwBtn').classList.toggle('cooling', !!cooling);
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- ボタン ----------
+$('createBtn').onclick = createRoom;
+$('joinBtn').onclick = joinRoom;
+$('practiceBtn').onclick = startPractice;
+$('leaveBtn').onclick = leaveRoom;
+$('addBotBtn').onclick = addBot;
+$('removeBotBtn').onclick = removeBot;
+$('resetBtn').onclick = requestReset;
+$('againBtn').onclick = requestReset;
+$('roomCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
+$('copyBtn').onclick = async () => {
+  const url = location.origin + location.pathname + '?room=' + roomCode;
+  try {
+    await navigator.clipboard.writeText(url);
+    showGameStatus('招待リンクをコピーしました。友だちに送ってくださいね');
+  } catch (e) {
+    prompt('このリンクをコピーして友だちに送ってください', url);
+  }
+};
+if (urlRoom) setLobbyStatus('ルーム ' + urlRoom + ' への招待です。なまえを入れて「参加する」を押してくださいね');
+</script>
+</body>
+</html>
