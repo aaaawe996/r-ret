@@ -71,21 +71,30 @@
   }
   #winBanner .big { font-size: clamp(26px, 6vw, 44px); font-weight: 900; text-shadow: 0 3px 10px rgba(0,0,0,.4); }
   #winBanner button { background: #e4572e; color: #fff; box-shadow: 0 5px 0 #b23c1a; font-size: 18px; }
+  .touchControls {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    margin-top: 10px; padding: 12px 16px; border-radius: 18px;
+    background: rgba(255,255,255,.88); box-shadow: 0 8px 20px rgba(10,40,70,.25);
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  .touchHint { font-size: 12.5px; color: #33566f; text-align: center; line-height: 1.6; font-weight: 700; }
   #joyBase {
-    position: absolute; left: 18px; bottom: 18px; width: 112px; height: 112px; border-radius: 50%;
-    background: rgba(255,255,255,.28); border: 2px solid rgba(255,255,255,.65); pointer-events: none;
+    position: relative; flex: none; width: 118px; height: 118px; border-radius: 50%;
+    background: radial-gradient(circle, #ffffff 0%, #dceefb 78%); border: 2px solid #b9d4e8;
+    box-shadow: inset 0 2px 8px rgba(90,140,180,.35); touch-action: none;
   }
   #joyKnob {
     position: absolute; left: 50%; top: 50%; width: 50px; height: 50px; border-radius: 50%;
     background: rgba(255,255,255,.85); transform: translate(-50%,-50%); box-shadow: 0 3px 10px rgba(0,40,80,.35);
   }
   #throwBtn {
-    position: absolute; right: 18px; bottom: 22px; width: 92px; height: 92px; border-radius: 50%;
+    flex: none; width: 96px; height: 96px; border-radius: 50%; padding: 0;
     background: #e4572e; color: #fff; font-size: 17px; box-shadow: 0 6px 0 #b23c1a; line-height: 1.25;
+    touch-action: none;
   }
   #throwBtn.cooling { opacity: .45; }
   @media (hover: hover) and (pointer: fine) {
-    #joyBase, #throwBtn { display: none; }
+    .touchControls { display: none; }
   }
   .below { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
   .panel { flex: 1 1 280px; background: rgba(255,255,255,.94); border-radius: 16px; padding: 12px 16px; box-shadow: 0 8px 20px rgba(10,40,70,.25); }
@@ -132,7 +141,7 @@
       ・雪玉を当てると <b>1点</b>、3回当たると雪だるまになって少し休憩<br>
       ・雪の砦（まるい雪山）の陰に隠れると雪玉を防げます<br>
       ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
-      ・スマホ：<b>左のスティック</b>で移動、<b>投げるボタン</b>か画面右側タップで投げる
+      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面タップ</b>で狙って投げる
     </div>
   </section>
 
@@ -147,12 +156,15 @@
 
     <div class="stage">
       <canvas id="cv" width="960" height="600"></canvas>
-      <div id="joyBase"><div id="joyKnob"></div></div>
-      <button id="throwBtn">雪玉を<br>投げる</button>
       <div id="winBanner" class="hidden">
         <div class="big" id="winText">優勝！</div>
         <button id="againBtn">もう一度あそぶ</button>
       </div>
+    </div>
+    <div class="touchControls">
+      <div id="joyBase"><div id="joyKnob"></div></div>
+      <div class="touchHint">左で移動<br>画面タップで<br>狙って投げる</div>
+      <button id="throwBtn">雪玉を<br>投げる</button>
     </div>
     <div id="gameStatus"></div>
 
@@ -165,7 +177,7 @@
         <h2>操作と設定</h2>
         <div class="controls">
           PC：WASD／矢印キーで移動、マウスで狙ってクリック（またはスペース）<br>
-          スマホ：左スティックで移動、ボタン／右側タップで投げる
+          スマホ：画面下のスティックで移動、画面タップで狙って投げる（ボタンでも可）
         </div>
         <div class="btnRow">
           <button id="addBotBtn" class="ghost">CPUを追加</button>
@@ -180,7 +192,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.20-1';
+const APP_VERSION = 'v2026.12.20-3';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -206,7 +218,7 @@ const BALL_SPEED = 540;
 const BALL_LIFE = 1300;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 280;
+const SEND_INTERVAL = 180;
 const HEARTBEAT = 2500;
 const STALE_MS = 9000;
 
@@ -468,6 +480,7 @@ function startOnline(code) {
   $('lobby').classList.add('hidden');
   $('game').classList.remove('hidden');
   $('roomBadge').textContent = 'ルーム ' + code;
+  resizeCanvas();
   $('copyBtn').classList.remove('hidden');
   history.replaceState(null, '', location.pathname + '?room=' + code);
   showGameStatus('接続しました。招待リンクを友だちに送ってくださいね');
@@ -492,6 +505,7 @@ function startPractice() {
   $('lobby').classList.add('hidden');
   $('game').classList.remove('hidden');
   $('roomBadge').textContent = 'CPUと練習中';
+  resizeCanvas();
   $('copyBtn').classList.add('hidden');
   for (let i = 0; i < 3; i++) addBot();
   showGameStatus('CPU相手の練習です。慣れたらルームを作って友だちを呼んでくださいね');
@@ -537,12 +551,19 @@ function applySnapshot(snapshot) {
     if (!e || typeof e.x !== 'number') return;
     let r = remote.get(id);
     if (!r) {
-      r = { data: e, dx: e.x, dy: e.y, seenAt: now };
+      // すでに古い記録（退出した人の残り）は、最初から不在として扱う
+      const age = now - (e.t || now);
+      const changedAt = (age > STALE_MS && age < 86400000)
+        ? now - Math.min(age, 65000)
+        : now;
+      r = { data: e, dx: e.x, dy: e.y, lastT: e.t, changedAt };
       remote.set(id, r);
     } else {
       if (dist2(r.dx, r.dy, e.x, e.y) > 220 * 220) { r.dx = e.x; r.dy = e.y; }
       r.data = e;
-      r.seenAt = now;
+      // 本人の記録が更新されたときだけ「いる」とみなす
+      // （他人の更新で不在の人が生き返らないように）
+      if (e.t !== r.lastT) { r.lastT = e.t; r.changedAt = now; }
     }
     // 雪玉の発射イベントを取り込む
     (e.th || []).forEach((t) => {
@@ -583,7 +604,7 @@ function applySnapshot(snapshot) {
 
 function applyReset() {
   const resetFighter = (f) => {
-    f.score = 0; f.deaths = 0; f.hp = 3; f.alive = true;
+    f.score = 0; f.deaths = 0; f.hp = 3; f.alive = true; f.vx = 0; f.vy = 0;
     const s = randomSpawn(); f.x = s.x; f.y = s.y;
     f.invulnUntil = Date.now() + 1500;
     f.lastHit = null; f.throws = [];
@@ -651,7 +672,7 @@ function activeRemote() {
   const now = Date.now();
   const list = [];
   remote.forEach((r, id) => {
-    if (now - r.seenAt <= STALE_MS) list.push({ id, r });
+    if (now - r.changedAt <= STALE_MS) list.push({ id, r });
   });
   return list;
 }
@@ -666,9 +687,13 @@ function allFightersView() {
   });
   return list;
 }
+let lastScoreSig = '';
 function updateScoreboard() {
   if (!me) return;
   const list = allFightersView().sort((a, b) => b.score - a.score);
+  const sig = list.map((p) => [p.id, p.name, p.score, p.hp, p.alive].join(':')).join('|');
+  if (sig === lastScoreSig) return;
+  lastScoreSig = sig;
   $('playerCount').textContent = list.length + '人で対戦中';
   const ul = $('scoreboard');
   ul.innerHTML = '';
@@ -715,50 +740,59 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 
+let cachedRect = null;
+window.addEventListener('resize', () => { cachedRect = null; resizeCanvas(); });
+window.addEventListener('scroll', () => { cachedRect = null; }, { passive: true });
 function canvasPos(e) {
-  const rect = cv.getBoundingClientRect();
+  if (!cachedRect) cachedRect = cv.getBoundingClientRect();
+  const rect = cachedRect;
   return {
     x: (e.clientX - rect.left) / rect.width * W,
     y: (e.clientY - rect.top) / rect.height * H,
   };
 }
 cv.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
   const p = canvasPos(e);
-  if (e.pointerType === 'mouse') { mouse.x = p.x; mouse.y = p.y; mouse.active = true; }
-  if (joy.active && e.pointerId === joy.id) updateJoy(p);
+  mouse.x = p.x; mouse.y = p.y; mouse.active = true;
 });
 cv.addEventListener('pointerdown', (e) => {
   if (mode === 'lobby' || !me) return;
   const p = canvasPos(e);
-  if (e.pointerType !== 'mouse' && p.x < W * 0.42) {
-    joy.active = true; joy.id = e.pointerId;
-    updateJoy(p);
-  } else {
-    mouse.x = p.x; mouse.y = p.y; mouse.active = true;
-    const d = norm(p.x - me.x, p.y - me.y);
-    throwBall(me, d);
-  }
+  mouse.x = p.x; mouse.y = p.y; mouse.active = true;
+  throwBall(me, norm(p.x - me.x, p.y - me.y));
 });
-function endPointer(e) {
-  if (joy.active && e.pointerId === joy.id) {
-    joy.active = false; joy.dx = 0; joy.dy = 0;
-    $('joyKnob').style.transform = 'translate(-50%,-50%)';
-  }
-}
-cv.addEventListener('pointerup', endPointer);
-cv.addEventListener('pointercancel', endPointer);
 
-function updateJoy(p) {
-  // スティックの中心は画面左下（論理座標に換算した目安）
-  const rect = cv.getBoundingClientRect();
-  const cx = 18 + 56, cy = rect.height - 18 - 56;
-  const px = p.x / W * rect.width, py = p.y / H * rect.height;
-  let dx = (px - cx) / 46, dy = (py - cy) / 46;
+// スティックはゲーム画面の下の専用エリアで受ける
+const joyBase = $('joyBase');
+const joyKnob = $('joyKnob');
+let joyRect = null;
+function updateJoy(e) {
+  let dx = (e.clientX - (joyRect.left + joyRect.width / 2)) / 44;
+  let dy = (e.clientY - (joyRect.top + joyRect.height / 2)) / 44;
   const len = Math.hypot(dx, dy);
   if (len > 1) { dx /= len; dy /= len; }
   joy.dx = dx; joy.dy = dy;
-  $('joyKnob').style.transform = `translate(calc(-50% + ${dx * 32}px), calc(-50% + ${dy * 32}px))`;
+  joyKnob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
 }
+joyBase.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  joy.active = true; joy.id = e.pointerId;
+  joyRect = joyBase.getBoundingClientRect();
+  try { joyBase.setPointerCapture(e.pointerId); } catch (err) {}
+  updateJoy(e);
+});
+joyBase.addEventListener('pointermove', (e) => {
+  if (joy.active && e.pointerId === joy.id) updateJoy(e);
+});
+function endJoy(e) {
+  if (joy.active && e.pointerId === joy.id) {
+    joy.active = false; joy.dx = 0; joy.dy = 0;
+    joyKnob.style.transform = 'translate(-50%,-50%)';
+  }
+}
+joyBase.addEventListener('pointerup', endJoy);
+joyBase.addEventListener('pointercancel', endJoy);
 $('throwBtn').addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (me) throwBall(me, { x: me.dirX, y: me.dirY });
@@ -841,7 +875,7 @@ function respawnIfNeeded(f) {
   const now = Date.now();
   if (!f.alive && now >= f.respawnAt) {
     const s = randomSpawn();
-    f.x = s.x; f.y = s.y; f.hp = 3; f.alive = true;
+    f.x = s.x; f.y = s.y; f.hp = 3; f.alive = true; f.vx = 0; f.vy = 0;
     f.invulnUntil = now + 1500;
     requestSend(true);
     updateScoreboard();
@@ -851,15 +885,18 @@ function respawnIfNeeded(f) {
 // ---------- 移動・物理 ----------
 function moveFighter(f, mx, my, dt, speed) {
   const len = Math.hypot(mx, my);
+  let dvx = 0, dvy = 0;
   if (len > 0.01) {
     const s = Math.min(1, len);
-    f.vx = mx / (len || 1) * speed * s;
-    f.vy = my / (len || 1) * speed * s;
-    f.dirX = mx / (len || 1);
-    f.dirY = my / (len || 1);
-  } else {
-    f.vx = 0; f.vy = 0;
+    dvx = mx / len * speed * s;
+    dvy = my / len * speed * s;
+    f.dirX = mx / len;
+    f.dirY = my / len;
   }
+  const k = 1 - Math.exp(-dt * 15);
+  f.vx += (dvx - f.vx) * k;
+  f.vy += (dvy - f.vy) * k;
+  if (dvx === 0 && dvy === 0 && Math.hypot(f.vx, f.vy) < 3) { f.vx = 0; f.vy = 0; }
   f.x = clamp(f.x + f.vx * dt, PLAYER_R, W - PLAYER_R);
   f.y = clamp(f.y + f.vy * dt, PLAYER_R, H - PLAYER_R);
   // 雪の砦にめり込まない
@@ -894,6 +931,7 @@ function updateMe(dt) {
 }
 
 function updateBots(dt) {
+  if (myBots.size === 0) return;
   const now = Date.now();
   const views = allFightersView();
   myBots.forEach((bot) => {
@@ -932,11 +970,11 @@ function updateRemote(dt) {
     const age = clamp((now - (e.t || now)) / 1000, 0, 0.45);
     const tx = e.x + (e.vx || 0) * age;
     const ty = e.y + (e.vy || 0) * age;
-    const k = Math.min(1, dt * 9);
+    const k = 1 - Math.exp(-dt * 11);
     r.dx += (tx - r.dx) * k;
     r.dy += (ty - r.dy) * k;
     // 長く見えない参加者は掃除する（1回だけ）
-    if (mode === 'online' && roomRef && now - r.seenAt > 60000 && !cleanedStale.has(id)) {
+    if (mode === 'online' && roomRef && now - r.changedAt > 60000 && !cleanedStale.has(id)) {
       cleanedStale.add(id);
       const payload = { updatedAt: now, updatedBy: myUid };
       payload['snapshot.players.' + id] = fb.deleteField();
@@ -979,7 +1017,7 @@ function updateBalls(dt) {
 }
 
 // ---------- 描画 ----------
-const snowflakes = Array.from({ length: 90 }, () => ({
+const snowflakes = Array.from({ length: 48 }, () => ({
   x: Math.random() * W, y: Math.random() * H, r: rand(1, 3.2), sp: rand(18, 55), ph: rand(0, 6.28),
 }));
 const TREES = [
@@ -988,33 +1026,29 @@ const TREES = [
   { x: 480, y: 26 }, { x: 300, y: 574 }, { x: 660, y: 26 },
 ];
 
-function drawTree(x, y, s) {
-  ctx.fillStyle = '#6d4c2f';
-  ctx.fillRect(x - 3 * s, y + 12 * s, 6 * s, 10 * s);
-  ctx.fillStyle = '#2d6a4f';
+function drawTree(c, x, y, s) {
+  c.fillStyle = '#6d4c2f';
+  c.fillRect(x - 3 * s, y + 12 * s, 6 * s, 10 * s);
+  c.fillStyle = '#2d6a4f';
   [[0, -22, 15], [0, -8, 20], [0, 7, 25]].forEach(([ox, oy, r]) => {
-    ctx.beginPath();
-    ctx.moveTo(x + ox * s, y + (oy - r) * s);
-    ctx.lineTo(x + (ox - r) * s, y + (oy + r * 0.7) * s);
-    ctx.lineTo(x + (ox + r) * s, y + (oy + r * 0.7) * s);
-    ctx.closePath(); ctx.fill();
+    c.beginPath();
+    c.moveTo(x + ox * s, y + (oy - r) * s);
+    c.lineTo(x + (ox - r) * s, y + (oy + r * 0.7) * s);
+    c.lineTo(x + (ox + r) * s, y + (oy + r * 0.7) * s);
+    c.closePath(); c.fill();
   });
-  ctx.fillStyle = 'rgba(255,255,255,.85)';
-  ctx.beginPath(); ctx.arc(x, y - 34 * s, 5 * s, 0, 6.29); ctx.fill();
+  c.fillStyle = 'rgba(255,255,255,.85)';
+  c.beginPath(); c.arc(x, y - 34 * s, 5 * s, 0, 6.29); c.fill();
 }
 
-function drawFort(f) {
-  ctx.fillStyle = 'rgba(90,140,180,.25)';
-  ctx.beginPath(); ctx.ellipse(f.x, f.y + f.r * 0.72, f.r * 1.02, f.r * 0.34, 0, 0, 6.29); ctx.fill();
-  const g = ctx.createRadialGradient(f.x - f.r * 0.35, f.y - f.r * 0.45, f.r * 0.15, f.x, f.y, f.r);
-  g.addColorStop(0, '#ffffff');
-  g.addColorStop(0.75, '#e3f1fc');
-  g.addColorStop(1, '#bcd9ef');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.29); ctx.fill();
-  ctx.strokeStyle = 'rgba(120,170,210,.7)'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,.9)';
-  ctx.beginPath(); ctx.arc(f.x - f.r * 0.3, f.y - f.r * 0.42, f.r * 0.2, 0, 6.29); ctx.fill();
+function drawFort(c, f) {
+  c.fillStyle = 'rgba(90,140,180,.25)';
+  c.beginPath(); c.ellipse(f.x, f.y + f.r * 0.72, f.r * 1.02, f.r * 0.34, 0, 0, 6.29); c.fill();
+  c.fillStyle = '#e9f4fd';
+  c.beginPath(); c.arc(f.x, f.y, f.r, 0, 6.29); c.fill();
+  c.strokeStyle = 'rgba(120,170,210,.7)'; c.lineWidth = 2; c.stroke();
+  c.fillStyle = 'rgba(255,255,255,.9)';
+  c.beginPath(); c.arc(f.x - f.r * 0.3, f.y - f.r * 0.42, f.r * 0.2, 0, 6.29); c.fill();
 }
 
 function drawFighter(p) {
@@ -1027,9 +1061,7 @@ function drawFighter(p) {
   ctx.fillStyle = 'rgba(90,140,180,.3)';
   ctx.beginPath(); ctx.ellipse(0, PLAYER_R * 0.95, PLAYER_R * 0.95, PLAYER_R * 0.36, 0, 0, 6.29); ctx.fill();
   // 体（雪だるま）
-  const g = ctx.createRadialGradient(-6, -8, 4, 0, 0, PLAYER_R + 4);
-  g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#d7e9f7');
-  ctx.fillStyle = g;
+  ctx.fillStyle = '#f7fcff';
   ctx.beginPath(); ctx.arc(0, 4, PLAYER_R, 0, 6.29); ctx.fill();
   ctx.strokeStyle = 'rgba(120,170,210,.8)'; ctx.lineWidth = 1.6; ctx.stroke();
   // 頭
@@ -1076,20 +1108,42 @@ function drawFighter(p) {
   ctx.restore();
 }
 
-function draw() {
-  // 雪原
-  const g = ctx.createLinearGradient(0, 0, 0, H);
+let viewScale = 1;
+let bgCanvas = null;
+function resizeCanvas() {
+  const rect = cv.getBoundingClientRect();
+  if (rect.width < 10) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  viewScale = clamp(rect.width * dpr / W, 0.35, 1.3);
+  const w = Math.round(W * viewScale), h = Math.round(H * viewScale);
+  if (cv.width !== w || cv.height !== h) {
+    cv.width = w; cv.height = h;
+    bgCanvas = null;
+    cachedRect = null;
+  }
+}
+function buildBackground() {
+  bgCanvas = document.createElement('canvas');
+  bgCanvas.width = cv.width; bgCanvas.height = cv.height;
+  const c = bgCanvas.getContext('2d');
+  c.setTransform(viewScale, 0, 0, viewScale, 0, 0);
+  const g = c.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, '#eaf6ff'); g.addColorStop(1, '#cfe8fa');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
-  // 雪の模様
-  ctx.fillStyle = 'rgba(255,255,255,.55)';
+  c.fillStyle = g;
+  c.fillRect(0, 0, W, H);
+  c.fillStyle = 'rgba(255,255,255,.55)';
   for (let i = 0; i < 26; i++) {
     const x = (i * 173) % W, y = (i * 211) % H;
-    ctx.beginPath(); ctx.ellipse(x, y, 42, 13, 0.4, 0, 6.29); ctx.fill();
+    c.beginPath(); c.ellipse(x, y, 42, 13, 0.4, 0, 6.29); c.fill();
   }
-  TREES.forEach((t) => drawTree(t.x, t.y, 0.9));
-  FORTS.forEach(drawFort);
+  TREES.forEach((t) => drawTree(c, t.x, t.y, 0.9));
+  FORTS.forEach((f) => drawFort(c, f));
+}
+
+function draw() {
+  ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
+  if (!bgCanvas) buildBackground();
+  ctx.drawImage(bgCanvas, 0, 0, W, H);
 
   if (mode === 'lobby') {
     // ロビーの裏でも雪景色だけ描く
@@ -1111,9 +1165,7 @@ function draw() {
     balls.forEach((b) => {
       ctx.fillStyle = 'rgba(90,140,180,.3)';
       ctx.beginPath(); ctx.ellipse(b.x, b.y + 9, BALL_R, 3.4, 0, 0, 6.29); ctx.fill();
-      const bg = ctx.createRadialGradient(b.x - 2, b.y - 2, 1, b.x, b.y, BALL_R + 1);
-      bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, '#bcd9ef');
-      ctx.fillStyle = bg;
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R, 0, 6.29); ctx.fill();
       ctx.strokeStyle = 'rgba(120,170,210,.9)'; ctx.lineWidth = 1.2; ctx.stroke();
     });
@@ -1144,6 +1196,9 @@ function draw() {
 }
 
 // ---------- メインループ ----------
+const throwBtnEl = $('throwBtn');
+let lastCooling = null;
+let frameCount = 0;
 let lastFrame = performance.now();
 function loop(nowMs) {
   const dt = clamp((nowMs - lastFrame) / 1000, 0, 0.05);
@@ -1153,14 +1208,19 @@ function loop(nowMs) {
     s.x += Math.sin(nowMs / 900 + s.ph) * 14 * dt;
     if (s.y > H + 4) { s.y = -4; s.x = Math.random() * W; }
   });
+  frameCount += 1;
+  if (frameCount % 45 === 0) resizeCanvas();
   if (mode !== 'lobby') {
     updateMe(dt);
     updateBots(dt);
     updateRemote(dt);
     updateBalls(dt);
-    // 投げるボタンのクールダウン表示
-    const cooling = me && Date.now() - me.lastThrowAt < THROW_COOLDOWN;
-    $('throwBtn').classList.toggle('cooling', !!cooling);
+    // 投げるボタンのクールダウン表示（変わったときだけ触る）
+    const cooling = !!(me && Date.now() - me.lastThrowAt < THROW_COOLDOWN);
+    if (cooling !== lastCooling) {
+      lastCooling = cooling;
+      throwBtnEl.classList.toggle('cooling', cooling);
+    }
   }
   draw();
   requestAnimationFrame(loop);
