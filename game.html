@@ -141,7 +141,7 @@
       ・雪玉を当てると <b>1点</b>、3回当たると雪だるまになって少し休憩<br>
       ・雪の砦（まるい雪山）の陰に隠れると雪玉を防げます<br>
       ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
-      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面タップ</b>で狙って投げる
+      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面を押したままドラッグ</b>で雪玉の方向を決めて、離すと投げる
     </div>
   </section>
 
@@ -163,7 +163,7 @@
     </div>
     <div class="touchControls">
       <div id="joyBase"><div id="joyKnob"></div></div>
-      <div class="touchHint">左で移動<br>画面タップで<br>狙って投げる</div>
+      <div class="touchHint">左で移動<br>画面ドラッグで<br>方向を決めて投げる</div>
       <button id="throwBtn">雪玉を<br>投げる</button>
     </div>
     <div id="gameStatus"></div>
@@ -177,7 +177,7 @@
         <h2>操作と設定</h2>
         <div class="controls">
           PC：WASD／矢印キーで移動、マウスで狙ってクリック（またはスペース）<br>
-          スマホ：画面下のスティックで移動、画面タップで狙って投げる（ボタンでも可）
+          スマホ：画面下のスティックで移動。画面を押したままドラッグすると雪玉の方向が変わり、離すと投げます。投げるボタンも、押したままドラッグで方向を変えられます
         </div>
         <div class="btnRow">
           <button id="addBotBtn" class="ghost">CPUを追加</button>
@@ -192,7 +192,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.20-3';
+const APP_VERSION = 'v2026.12.21-1';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -215,10 +215,10 @@ const W = 960, H = 600;
 const PLAYER_R = 19;
 const BALL_R = 7;
 const BALL_SPEED = 540;
-const BALL_LIFE = 1300;
+const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 180;
+const SEND_INTERVAL = 120;
 const HEARTBEAT = 2500;
 const STALE_MS = 9000;
 
@@ -336,25 +336,25 @@ function entryOf(f) {
     vx: Math.round(f.vx), vy: Math.round(f.vy),
     dx: Math.round(f.dirX * 100) / 100, dy: Math.round(f.dirY * 100) / 100,
     hp: f.hp, sc: f.score, dth: f.deaths, al: f.alive,
-    lh: f.lastHit, th: f.throws.slice(-4),
+    lh: f.lastHit, th: f.throws.slice(-6),
     bot: !!f.bot, owner: f.owner || null,
     t: Date.now(),
   };
 }
 
-let sendTimer = null, lastSentAt = 0, sendQueued = false;
+let sendTimer = null, lastSentAt = 0;
 function requestSend(immediate) {
   if (mode !== 'online' || !roomRef) return;
   const now = Date.now();
-  const wait = immediate ? Math.max(0, 130 - (now - lastSentAt)) : SEND_INTERVAL;
+  const wait = immediate ? Math.max(0, 70 - (now - lastSentAt)) : SEND_INTERVAL;
   if (sendTimer) { if (!immediate) return; clearTimeout(sendTimer); }
   sendTimer = setTimeout(sendState, wait);
 }
 async function sendState() {
   sendTimer = null;
   if (mode !== 'online' || !roomRef || !me) return;
-  if (sendQueued) return;
-  sendQueued = true;
+  // サーバーの返事（ack）を待たずに送り続ける。
+  // 待ってしまうと、通信が遅いときに相手の画面で動きも雪玉も止まってしまう。
   lastSentAt = Date.now();
   const payload = { updatedAt: Date.now(), updatedBy: myUid };
   payload['snapshot.players.' + me.id] = entryOf(me);
@@ -376,8 +376,6 @@ async function sendState() {
     } else {
       showGameStatus('同期エラー: ' + (e.code || e.message), true);
     }
-  } finally {
-    sendQueued = false;
   }
 }
 setInterval(() => { if (mode === 'online') requestSend(false); }, HEARTBEAT);
@@ -556,21 +554,39 @@ function applySnapshot(snapshot) {
       const changedAt = (age > STALE_MS && age < 86400000)
         ? now - Math.min(age, 65000)
         : now;
-      r = { data: e, dx: e.x, dy: e.y, lastT: e.t, changedAt };
+      r = {
+        data: e, dx: e.x, dy: e.y, lastT: e.t, changedAt,
+        dvx: e.vx || 0, dvy: e.vy || 0, tvx: e.vx || 0, tvy: e.vy || 0,
+        corrX: 0, corrY: 0,
+      };
       remote.set(id, r);
     } else {
-      if (dist2(r.dx, r.dy, e.x, e.y) > 220 * 220) { r.dx = e.x; r.dy = e.y; }
       r.data = e;
       // 本人の記録が更新されたときだけ「いる」とみなす
       // （他人の更新で不在の人が生き返らないように）
-      if (e.t !== r.lastT) { r.lastT = e.t; r.changedAt = now; }
+      if (e.t !== r.lastT) {
+        r.lastT = e.t; r.changedAt = now;
+        // 届くまでの遅れの分だけ進めた位置を目標にして、
+        // 表示とのずれは一気に飛ばさず少しずつ直す
+        const ageEst = clamp((now - (e.t || now)) / 1000, 0, 0.35);
+        const tx = e.x + (e.vx || 0) * ageEst;
+        const ty = e.y + (e.vy || 0) * ageEst;
+        if (dist2(r.dx, r.dy, tx, ty) > 200 * 200) {
+          r.dx = tx; r.dy = ty; r.corrX = 0; r.corrY = 0;
+        } else {
+          r.corrX = tx - r.dx;
+          r.corrY = ty - r.dy;
+        }
+        r.tvx = e.vx || 0;
+        r.tvy = e.vy || 0;
+      }
     }
     // 雪玉の発射イベントを取り込む
     (e.th || []).forEach((t) => {
       if (seenThrows.has(t.i)) return;
       seenThrows.add(t.i);
       if (firstSnapshot) return;
-      const age = clamp(now - t.t, 0, 500);
+      const age = clamp(now - t.t, 0, 650);
       if (now - t.t > BALL_LIFE) return;
       balls.push({
         id: t.i, owner: id,
@@ -729,6 +745,11 @@ function checkWin() {
 const keys = {};
 let mouse = { x: W / 2 + 100, y: H / 2, active: false };
 let joy = { active: false, id: null, dx: 0, dy: 0 };
+let aiming = { active: false, id: null, source: null, dirX: 1, dirY: 0, startX: 0, startY: 0 };
+function setAim(dir) {
+  aiming.dirX = dir.x; aiming.dirY = dir.y;
+  if (me) { me.dirX = dir.x; me.dirY = dir.y; }
+}
 const cv = $('cv');
 const ctx = cv.getContext('2d');
 
@@ -752,6 +773,11 @@ function canvasPos(e) {
   };
 }
 cv.addEventListener('pointermove', (e) => {
+  if (aiming.active && aiming.source === 'canvas' && e.pointerId === aiming.id) {
+    const p = canvasPos(e);
+    if (dist2(p.x, p.y, me.x, me.y) > 24 * 24) setAim(norm(p.x - me.x, p.y - me.y));
+    return;
+  }
   if (e.pointerType !== 'mouse') return;
   const p = canvasPos(e);
   mouse.x = p.x; mouse.y = p.y; mouse.active = true;
@@ -759,9 +785,25 @@ cv.addEventListener('pointermove', (e) => {
 cv.addEventListener('pointerdown', (e) => {
   if (mode === 'lobby' || !me) return;
   const p = canvasPos(e);
-  mouse.x = p.x; mouse.y = p.y; mouse.active = true;
-  throwBall(me, norm(p.x - me.x, p.y - me.y));
+  if (e.pointerType === 'mouse') {
+    mouse.x = p.x; mouse.y = p.y; mouse.active = true;
+    throwBall(me, norm(p.x - me.x, p.y - me.y));
+    return;
+  }
+  // タッチ: 押したままドラッグで方向を自由に変え、離すと投げる
+  aiming.active = true; aiming.id = e.pointerId; aiming.source = 'canvas';
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (dist2(p.x, p.y, me.x, me.y) > 24 * 24) setAim(norm(p.x - me.x, p.y - me.y));
+  else setAim({ x: me.dirX, y: me.dirY });
 });
+function endCanvasAim(e, fire) {
+  if (!aiming.active || aiming.source !== 'canvas' || e.pointerId !== aiming.id) return;
+  const dir = { x: aiming.dirX, y: aiming.dirY };
+  aiming.active = false; aiming.source = null;
+  if (fire && me) throwBall(me, dir);
+}
+cv.addEventListener('pointerup', (e) => endCanvasAim(e, true));
+cv.addEventListener('pointercancel', (e) => endCanvasAim(e, false));
 
 // スティックはゲーム画面の下の専用エリアで受ける
 const joyBase = $('joyBase');
@@ -793,16 +835,35 @@ function endJoy(e) {
 }
 joyBase.addEventListener('pointerup', endJoy);
 joyBase.addEventListener('pointercancel', endJoy);
-$('throwBtn').addEventListener('pointerdown', (e) => {
+const throwBtn = $('throwBtn');
+throwBtn.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (me) throwBall(me, { x: me.dirX, y: me.dirY });
+  if (!me || mode === 'lobby') return;
+  aiming.active = true; aiming.id = e.pointerId; aiming.source = 'button';
+  aiming.startX = e.clientX; aiming.startY = e.clientY;
+  try { throwBtn.setPointerCapture(e.pointerId); } catch (err) {}
+  setAim({ x: me.dirX, y: me.dirY });
 });
+throwBtn.addEventListener('pointermove', (e) => {
+  if (!aiming.active || aiming.source !== 'button' || e.pointerId !== aiming.id) return;
+  const dx = e.clientX - aiming.startX, dy = e.clientY - aiming.startY;
+  if (Math.hypot(dx, dy) > 14) setAim(norm(dx, dy));
+});
+function endButtonAim(e, fire) {
+  if (!aiming.active || aiming.source !== 'button' || e.pointerId !== aiming.id) return;
+  const dir = { x: aiming.dirX, y: aiming.dirY };
+  aiming.active = false; aiming.source = null;
+  if (fire && me) throwBall(me, dir);
+}
+throwBtn.addEventListener('pointerup', (e) => endButtonAim(e, true));
+throwBtn.addEventListener('pointercancel', (e) => endButtonAim(e, false));
 
 function norm(x, y) {
   const len = Math.hypot(x, y) || 1;
   return { x: x / len, y: y / len };
 }
 function aimDir() {
+  if (aiming.active) return { x: aiming.dirX, y: aiming.dirY };
   if (mouse.active) return norm(mouse.x - me.x, mouse.y - me.y);
   return { x: me.dirX, y: me.dirY };
 }
@@ -923,7 +984,9 @@ function updateMe(dt) {
   if (joy.active) { mx += joy.dx; my += joy.dy; }
   const beforeX = me.x, beforeY = me.y;
   moveFighter(me, mx, my, dt, 225);
-  if (mouse.active) {
+  if (aiming.active) {
+    me.dirX = aiming.dirX; me.dirY = aiming.dirY;
+  } else if (mouse.active) {
     const d = norm(mouse.x - me.x, mouse.y - me.y);
     me.dirX = d.x; me.dirY = d.y;
   }
@@ -966,13 +1029,20 @@ function updateBots(dt) {
 function updateRemote(dt) {
   const now = Date.now();
   remote.forEach((r, id) => {
-    const e = r.data;
-    const age = clamp((now - (e.t || now)) / 1000, 0, 0.45);
-    const tx = e.x + (e.vx || 0) * age;
-    const ty = e.y + (e.vy || 0) * age;
-    const k = 1 - Math.exp(-dt * 11);
-    r.dx += (tx - r.dx) * k;
-    r.dy += (ty - r.dy) * k;
+    // 相手の速度で予測して進め、ずれは少しずつ直す（カクカク防止）
+    const silent = now - r.changedAt > 650;
+    const tvx = silent ? 0 : r.tvx;
+    const tvy = silent ? 0 : r.tvy;
+    const kv = 1 - Math.exp(-dt * 10);
+    r.dvx += (tvx - r.dvx) * kv;
+    r.dvy += (tvy - r.dvy) * kv;
+    const kc = 1 - Math.exp(-dt * 7);
+    r.dx += r.dvx * dt + r.corrX * kc;
+    r.dy += r.dvy * dt + r.corrY * kc;
+    r.corrX *= Math.exp(-dt * 7);
+    r.corrY *= Math.exp(-dt * 7);
+    r.dx = clamp(r.dx, PLAYER_R, W - PLAYER_R);
+    r.dy = clamp(r.dy, PLAYER_R, H - PLAYER_R);
     // 長く見えない参加者は掃除する（1回だけ）
     if (mode === 'online' && roomRef && now - r.changedAt > 60000 && !cleanedStale.has(id)) {
       cleanedStale.add(id);
@@ -984,26 +1054,36 @@ function updateRemote(dt) {
   });
 }
 
+function segDist2(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  let t = len2 ? ((px - x1) * dx + (py - y1) * dy) / len2 : 0;
+  t = clamp(t, 0, 1);
+  return dist2(px, py, x1 + dx * t, y1 + dy * t);
+}
 function updateBalls(dt) {
   const now = Date.now();
   const kept = [];
+  const hitR = PLAYER_R + BALL_R + 3;
   for (const b of balls) {
+    const prevX = b.x, prevY = b.y;
     b.x += b.vx * dt;
     b.y += b.vy * dt;
-    if (now - b.born > BALL_LIFE || b.x < 0 || b.x > W || b.y < 0 || b.y > H) continue;
+    if (now - b.born > BALL_LIFE || b.x < -10 || b.x > W + 10 || b.y < -10 || b.y > H + 10) continue;
     // 雪の砦に当たる
-    if (FORTS.some((f) => dist2(b.x, b.y, f.x, f.y) < (f.r - 2) * (f.r - 2))) {
+    if (FORTS.some((f) => segDist2(f.x, f.y, prevX, prevY, b.x, b.y) < (f.r - 2) * (f.r - 2))) {
       addSplash(b.x, b.y, '#eaf6ff');
       continue;
     }
-    // 自分と自分のCPUへの当たり判定（被害者側が判定する）
+    // 自分と自分のCPUへの当たり判定（被害者側が判定する）。
+    // 点ではなく軌跡で見るので、速い雪玉がすり抜けない。
     let consumed = false;
-    if (me && b.owner !== me.id && dist2(b.x, b.y, me.x, me.y) < (PLAYER_R + BALL_R) ** 2) {
+    if (me && b.owner !== me.id && segDist2(me.x, me.y, prevX, prevY, b.x, b.y) < hitR * hitR) {
       consumed = takeHit(me, b);
     }
     if (!consumed) {
       for (const bot of myBots.values()) {
-        if (b.owner !== bot.id && dist2(b.x, b.y, bot.x, bot.y) < (PLAYER_R + BALL_R) ** 2) {
+        if (b.owner !== bot.id && segDist2(bot.x, bot.y, prevX, prevY, b.x, b.y) < hitR * hitR) {
           consumed = takeHit(bot, b);
           if (consumed) break;
         }
@@ -1148,15 +1228,23 @@ function draw() {
   if (mode === 'lobby') {
     // ロビーの裏でも雪景色だけ描く
   } else {
-    // 狙いの点線（自分）
-    if (me && me.alive && mouse.active) {
+    // 狙いの点線（自分）。ドラッグ中は長く出して方向が分かるように
+    if (me && me.alive && (aiming.active || mouse.active)) {
+      const len = aiming.active ? 128 : 78;
       ctx.save();
-      ctx.strokeStyle = 'rgba(228,87,46,.55)';
-      ctx.setLineDash([4, 7]); ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(228,87,46,.65)';
+      ctx.setLineDash([4, 7]); ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(me.x + me.dirX * 30, me.y + me.dirY * 30);
-      ctx.lineTo(me.x + me.dirX * 78, me.y + me.dirY * 78);
+      ctx.lineTo(me.x + me.dirX * len, me.y + me.dirY * len);
       ctx.stroke();
+      if (aiming.active) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(228,87,46,.85)';
+        ctx.beginPath();
+        ctx.arc(me.x + me.dirX * (len + 8), me.y + me.dirY * (len + 8), 6, 0, 6.29);
+        ctx.fill();
+      }
       ctx.restore();
     }
     const views = allFightersView().sort((a, b) => a.y - b.y);
