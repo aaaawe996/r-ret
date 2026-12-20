@@ -195,24 +195,23 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-6';
+const APP_VERSION = 'v2026.12.21-7';
 document.getElementById('version').textContent = APP_VERSION;
 
-// ルーレットと同じFirebase・同じ保存先を使う
-// （Firestoreルールがこのコレクションだけを許可しているため。
-//   ドキュメントIDに snow1__ を付けてルーレットのルームとは分ける）
+// 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
+// 1日2万回しかなく、位置を細かく送るゲームではすぐ尽きるため）。
+// ルーレットは従来どおりFirestoreのまま。
 const FIREBASE_CONFIG = {
             apiKey: "AIzaSyAkYM6xVH054dIgEhqt679GImCUDZrHbGA",
             authDomain: "lu-retto-226d4.firebaseapp.com",
+            databaseURL: "https://lu-retto-226d4-default-rtdb.asia-southeast1.firebasedatabase.app",
             projectId: "lu-retto-226d4",
             storageBucket: "lu-retto-226d4.firebasestorage.app",
             messagingSenderId: "30246700440",
             appId: "1:30246700440:web:f6645bd2952187223217ed",
             measurementId: "G-FYPGNDWQMD"
         };
-const ROOM_COLLECTION = 'roulette_rooms';
-const DOC_PREFIX = 'snow1__';
-const APP_ID_PATH = 'public-roulette-app';
+const ROOM_PATH = 'snowRooms';
 
 const W = 960, H = 600;
 const PLAYER_R = 19;
@@ -221,8 +220,8 @@ const BALL_SPEED = 540;
 const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 300; // 無料枠（書き込み1日2万回）を長持ちさせるため
-const HEARTBEAT = 5000;
+const SEND_INTERVAL = 150;
+const HEARTBEAT = 2000;
 const STALE_MS = 30000;
 
 const FORTS = [
@@ -323,32 +322,34 @@ async function ensureFirebase() {
   }
 }
 async function ensureFirebaseInner() {
-  const [appMod, authMod, fsMod] = await Promise.all([
+  const [appMod, authMod, dbMod] = await Promise.all([
     import('https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js'),
     import('https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js'),
-    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js'),
+    import('https://www.gstatic.com/firebasejs/11.6.1/firebase-database.js'),
   ]);
   fb = {
     initializeApp: appMod.initializeApp,
     getAuth: authMod.getAuth,
     signInAnonymously: authMod.signInAnonymously,
-    getFirestore: fsMod.getFirestore,
-    doc: fsMod.doc, getDoc: fsMod.getDoc, setDoc: fsMod.setDoc,
-    updateDoc: fsMod.updateDoc, onSnapshot: fsMod.onSnapshot,
-    deleteField: fsMod.deleteField,
+    getDatabase: dbMod.getDatabase,
+    ref: dbMod.ref, get: dbMod.get, set: dbMod.set,
+    update: dbMod.update, onValue: dbMod.onValue,
+    onDisconnect: dbMod.onDisconnect,
   };
   if (!firebaseApp) firebaseApp = fb.initializeApp(FIREBASE_CONFIG);
   auth = fb.getAuth(firebaseApp);
-  db = fb.getFirestore(firebaseApp);
+  db = fb.getDatabase(firebaseApp);
   if (!auth.currentUser) await fb.signInAnonymously(auth);
   myUid = auth.currentUser.uid;
   return true;
 }
-function docRefFor(code) {
-  return fb.doc(db, 'artifacts', APP_ID_PATH, 'public', 'data', ROOM_COLLECTION, DOC_PREFIX + code);
+function roomRefFor(code) {
+  return fb.ref(db, ROOM_PATH + '/' + code);
+}
+function playerRefFor(code, id) {
+  return fb.ref(db, ROOM_PATH + '/' + code + '/players/' + id);
 }
 
-// 書き込む項目はルーレットと同じ4項目だけ（ルール互換のため）
 function entryOf(f) {
   return {
     n: f.name, c: f.color,
@@ -365,10 +366,8 @@ function entryOf(f) {
 let sendTimer = null, lastSentAt = 0;
 let sendInFlight = 0, sendDirty = false;
 let sentCount = 0, ackMsEma = 0, receivedThrows = 0, lastThrowDelay = null;
-let quotaBackoffUntil = 0;
 function requestSend(immediate) {
   if (mode !== 'online' || !roomRef) return;
-  if (Date.now() < quotaBackoffUntil) return; // 上限到達時は送り直して悪化させない
   const now = Date.now();
   const wait = immediate ? Math.max(0, 150 - (now - lastSentAt)) : SEND_INTERVAL;
   if (sendTimer) { if (!immediate) return; clearTimeout(sendTimer); }
@@ -384,29 +383,13 @@ async function sendState() {
   sentCount += 1;
   const sentAt = Date.now();
   lastSentAt = sentAt;
-  const payload = { updatedAt: Date.now(), updatedBy: myUid };
-  payload['snapshot.players.' + me.id] = entryOf(me);
-  myBots.forEach((b) => { payload['snapshot.players.' + b.id] = entryOf(b); });
+  const payload = {};
+  payload['players/' + me.id] = entryOf(me);
+  myBots.forEach((b) => { payload['players/' + b.id] = entryOf(b); });
   try {
-    await fb.updateDoc(roomRef, payload);
+    await fb.update(roomRef, payload);
   } catch (e) {
-    if (e && (e.code === 'not-found' || e.code === 'invalid-argument')) {
-      try {
-        const players = {};
-        players[me.id] = entryOf(me);
-        myBots.forEach((b) => { players[b.id] = entryOf(b); });
-        await fb.setDoc(roomRef, {
-          roomId: DOC_PREFIX + roomCode,
-          snapshot: { meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt }, players },
-          updatedAt: Date.now(), updatedBy: myUid,
-        }, { merge: true });
-      } catch (e2) { showGameStatus('同期エラー: ' + (e2.code || e2.message), true); }
-    } else if (e && e.code === 'resource-exhausted') {
-      quotaBackoffUntil = Date.now() + 60000;
-      showGameStatus('今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します', true);
-    } else {
-      showGameStatus('同期エラー: ' + (e.code || e.message), true);
-    }
+    showGameStatus('同期エラー: ' + (e.code || e.message), true);
   } finally {
     sendInFlight -= 1;
     const ackMs = Date.now() - sentAt;
@@ -469,18 +452,14 @@ async function createRoom() {
     let code = '', created = false;
     for (let i = 0; i < 6 && !created; i++) {
       code = genCode();
-      const ref = docRefFor(code);
-      const snap = await withTimeout(fb.getDoc(ref), 10000, 'ルーム確認');
+      const ref = roomRefFor(code);
+      const snap = await withTimeout(fb.get(ref), 10000, 'ルーム確認');
       if (!snap.exists()) {
         me = newFighter(myId, myName(), myColor, randomSpawn());
         lastResetAt = Date.now();
-        await withTimeout(fb.setDoc(ref, {
-          roomId: DOC_PREFIX + code,
-          snapshot: {
-            meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt },
-            players: { [me.id]: entryOf(me) },
-          },
-          updatedAt: Date.now(), updatedBy: myUid,
+        await withTimeout(fb.set(ref, {
+          meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt },
+          players: { [me.id]: entryOf(me) },
         }), 10000, 'ルーム作成');
         created = true;
       }
@@ -489,7 +468,7 @@ async function createRoom() {
     startOnline(code);
   } catch (e) {
     console.warn(e);
-    setLobbyStatus(e && e.code === 'resource-exhausted' ? '今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します' : '作成できませんでした: ' + (e.code || e.message), true);
+    setLobbyStatus('作成できませんでした: ' + (e.code || e.message), true);
   } finally { setBusy(false); }
 }
 
@@ -500,14 +479,14 @@ async function joinRoom() {
   setLobbyStatus('ルームに入っています…');
   try {
     await ensureFirebase();
-    const ref = docRefFor(code);
-    const snap = await withTimeout(fb.getDoc(ref), 10000, 'ルーム確認');
+    const ref = roomRefFor(code);
+    const snap = await withTimeout(fb.get(ref), 10000, 'ルーム確認');
     if (!snap.exists()) {
       setLobbyStatus('そのコードのルームが見つかりません。コードを確認してください', true);
       return;
     }
-    const data = snap.data();
-    if (!data.snapshot || !data.snapshot.meta || data.snapshot.meta.game !== 'snow') {
+    const data = snap.val();
+    if (!data || !data.meta || data.meta.game !== 'snow') {
       setLobbyStatus('そのコードは雪合戦のルームではありません', true);
       return;
     }
@@ -515,14 +494,14 @@ async function joinRoom() {
     startOnline(code);
   } catch (e) {
     console.warn(e);
-    setLobbyStatus(e && e.code === 'resource-exhausted' ? '今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します' : '参加できませんでした: ' + (e.code || e.message), true);
+    setLobbyStatus('参加できませんでした: ' + (e.code || e.message), true);
   } finally { setBusy(false); }
 }
 
 function startOnline(code) {
   mode = 'online';
   roomCode = code;
-  roomRef = docRefFor(code);
+  roomRef = roomRefFor(code);
   firstSnapshot = true;
   remote.clear(); balls = []; splashes = [];
   seenThrows.clear(); scoredHits.clear(); cleanedStale.clear();
@@ -534,13 +513,14 @@ function startOnline(code) {
   $('copyBtn').classList.remove('hidden');
   history.replaceState(null, '', location.pathname + '?room=' + code);
   showGameStatus('接続しました。招待リンクを友だちに送ってくださいね');
-  unsubscribe = fb.onSnapshot(roomRef, (snap) => {
-    if (!snap.exists()) return;
-    const data = snap.data();
-    if (data && data.snapshot) applySnapshot(data.snapshot);
+  unsubscribe = fb.onValue(roomRef, (snap) => {
+    const data = snap.val();
+    if (data) applySnapshot(data);
   }, (err) => {
     showGameStatus('同期エラー: ' + (err.code || err.message), true);
   });
+  // 画面を閉じたら自分の記録を消す
+  fb.onDisconnect(playerRefFor(code, me.id)).remove().catch(() => {});
   requestSend(true);
   updateScoreboard();
 }
@@ -565,10 +545,10 @@ function startPractice() {
 async function leaveRoom() {
   if (mode === 'online' && roomRef) {
     try {
-      const payload = { updatedAt: Date.now(), updatedBy: myUid };
-      payload['snapshot.players.' + me.id] = fb.deleteField();
-      myBots.forEach((b) => { payload['snapshot.players.' + b.id] = fb.deleteField(); });
-      await fb.updateDoc(roomRef, payload);
+      const payload = {};
+      payload['players/' + me.id] = null;
+      myBots.forEach((b) => { payload['players/' + b.id] = null; });
+      await fb.update(roomRef, payload);
     } catch (e) { /* 退出できなくても一定時間で消えます */ }
   }
   if (unsubscribe) { unsubscribe(); unsubscribe = null; }
@@ -702,10 +682,7 @@ async function requestReset() {
   }
   if (mode !== 'online' || !roomRef) return;
   try {
-    await fb.updateDoc(roomRef, {
-      'snapshot.meta.resetAt': Date.now(),
-      updatedAt: Date.now(), updatedBy: myUid,
-    });
+    await fb.update(roomRef, { 'meta/resetAt': Date.now() });
   } catch (e) {
     showGameStatus('リセットできませんでした: ' + (e.code || e.message), true);
   }
@@ -724,6 +701,9 @@ function addBot() {
   bot.owner = myId;
   bot.ai = { strafeDir: Math.random() < 0.5 ? -1 : 1, strafeUntil: 0, nextThrow: Date.now() + rand(800, 2000) };
   myBots.set(id, bot);
+  if (mode === 'online' && roomCode) {
+    fb.onDisconnect(playerRefFor(roomCode, id)).remove().catch(() => {});
+  }
   requestSend(true);
   updateScoreboard();
 }
@@ -734,9 +714,9 @@ async function removeBot() {
   myBots.delete(id);
   if (mode === 'online' && roomRef) {
     try {
-      const payload = { updatedAt: Date.now(), updatedBy: myUid };
-      payload['snapshot.players.' + id] = fb.deleteField();
-      await fb.updateDoc(roomRef, payload);
+      const payload = {};
+      payload['players/' + id] = null;
+      await fb.update(roomRef, payload);
     } catch (e) { /* 一定時間で消えます */ }
   }
   updateScoreboard();
@@ -1105,9 +1085,9 @@ function updateRemote(dt) {
     // 長く見えない参加者は掃除する（1回だけ）
     if (mode === 'online' && roomRef && now - r.changedAt > 60000 && !cleanedStale.has(id)) {
       cleanedStale.add(id);
-      const payload = { updatedAt: now, updatedBy: myUid };
-      payload['snapshot.players.' + id] = fb.deleteField();
-      fb.updateDoc(roomRef, payload).catch(() => {});
+      const payload = {};
+      payload['players/' + id] = null;
+      fb.update(roomRef, payload).catch(() => {});
       remote.delete(id);
     }
   });
