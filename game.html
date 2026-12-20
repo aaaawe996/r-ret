@@ -172,6 +172,7 @@
       <div class="panel">
         <h2>🏆 スコア（先に10点で優勝）</h2>
         <ul id="scoreboard"></ul>
+        <div id="syncInfo" style="margin-top:8px;font-size:12px;color:#7d9db4"></div>
       </div>
       <div class="panel">
         <h2>操作と設定</h2>
@@ -192,7 +193,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-1';
+const APP_VERSION = 'v2026.12.21-2';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -218,7 +219,7 @@ const BALL_SPEED = 540;
 const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 120;
+const SEND_INTERVAL = 150;
 const HEARTBEAT = 2500;
 const STALE_MS = 9000;
 
@@ -343,6 +344,8 @@ function entryOf(f) {
 }
 
 let sendTimer = null, lastSentAt = 0;
+let sendInFlight = 0, sendDirty = false;
+let sentCount = 0, ackMsEma = 0, receivedThrows = 0;
 function requestSend(immediate) {
   if (mode !== 'online' || !roomRef) return;
   const now = Date.now();
@@ -353,9 +356,13 @@ function requestSend(immediate) {
 async function sendState() {
   sendTimer = null;
   if (mode !== 'online' || !roomRef || !me) return;
-  // サーバーの返事（ack）を待たずに送り続ける。
-  // 待ってしまうと、通信が遅いときに相手の画面で動きも雪玉も止まってしまう。
-  lastSentAt = Date.now();
+  // 送り過ぎると送信の行列ができて、雪玉の情報が何秒も遅れて届く。
+  // 同時に送るのは2件までにして、間に合わない分は捨てて最新だけ送る。
+  if (sendInFlight >= 2) { sendDirty = true; return; }
+  sendInFlight += 1;
+  sentCount += 1;
+  const sentAt = Date.now();
+  lastSentAt = sentAt;
   const payload = { updatedAt: Date.now(), updatedBy: myUid };
   payload['snapshot.players.' + me.id] = entryOf(me);
   myBots.forEach((b) => { payload['snapshot.players.' + b.id] = entryOf(b); });
@@ -376,7 +383,26 @@ async function sendState() {
     } else {
       showGameStatus('同期エラー: ' + (e.code || e.message), true);
     }
+  } finally {
+    sendInFlight -= 1;
+    const ackMs = Date.now() - sentAt;
+    ackMsEma = ackMsEma ? ackMsEma * 0.7 + ackMs * 0.3 : ackMs;
+    if (sendDirty) {
+      sendDirty = false;
+      requestSend(true);
+    }
+    updateSyncInfo();
   }
+}
+let lastSyncInfo = '';
+function updateSyncInfo() {
+  if (mode !== 'online') return;
+  const text = '同期: 送信' + sentCount + '回・返事' + Math.round(ackMsEma) + 'ms'
+    + ' / 相手の雪玉 受信' + receivedThrows + '回';
+  if (text === lastSyncInfo) return;
+  lastSyncInfo = text;
+  const el = $('syncInfo');
+  if (el) el.textContent = text;
 }
 setInterval(() => { if (mode === 'online') requestSend(false); }, HEARTBEAT);
 document.addEventListener('visibilitychange', () => {
@@ -581,17 +607,20 @@ function applySnapshot(snapshot) {
         r.tvy = e.vy || 0;
       }
     }
-    // 雪玉の発射イベントを取り込む
+    // 雪玉の発射イベントを取り込む。
+    // 通信の遅れや端末の時計のずれで古く見えても捨てず、
+    // 届いた時点から飛ばす（捨てると「攻撃が反映されない」になる）。
     (e.th || []).forEach((t) => {
       if (seenThrows.has(t.i)) return;
       seenThrows.add(t.i);
       if (firstSnapshot) return;
+      if (now - t.t > 10000) return;
       const age = clamp(now - t.t, 0, 650);
-      if (now - t.t > BALL_LIFE) return;
+      receivedThrows += 1;
       balls.push({
         id: t.i, owner: id,
         x: t.x + t.vx * age / 1000, y: t.y + t.vy * age / 1000,
-        vx: t.vx, vy: t.vy, born: t.t,
+        vx: t.vx, vy: t.vy, born: now - age,
       });
     });
     // 自分（または自分のCPU）の得点判定
