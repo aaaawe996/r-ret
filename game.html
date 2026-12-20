@@ -193,7 +193,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-3';
+const APP_VERSION = 'v2026.12.21-4';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -345,7 +345,7 @@ function entryOf(f) {
 
 let sendTimer = null, lastSentAt = 0;
 let sendInFlight = 0, sendDirty = false;
-let sentCount = 0, ackMsEma = 0, receivedThrows = 0;
+let sentCount = 0, ackMsEma = 0, receivedThrows = 0, lastThrowDelay = null;
 function requestSend(immediate) {
   if (mode !== 'online' || !roomRef) return;
   const now = Date.now();
@@ -398,7 +398,8 @@ let lastSyncInfo = '';
 function updateSyncInfo() {
   if (mode !== 'online') return;
   const text = '同期: 送信' + sentCount + '回・返事' + Math.round(ackMsEma) + 'ms'
-    + ' / 相手の雪玉 受信' + receivedThrows + '回';
+    + ' / 相手の雪玉 受信' + receivedThrows + '回'
+    + (lastThrowDelay === null ? '' : '・直近の遅れ' + lastThrowDelay + 'ms');
   if (text === lastSyncInfo) return;
   lastSyncInfo = text;
   const el = $('syncInfo');
@@ -616,13 +617,17 @@ function applySnapshot(snapshot) {
       seenThrows.add(t.i);
       if (firstSnapshot) return;
       if (now - t.t > 60000) return;
-      const age = clamp(now - t.t, 0, 650);
+      lastThrowDelay = Math.round(now - t.t);
+      // 遅れの分だけ位置を進めると、近距離では相手を通り過ぎてしまう。
+      // 進めるのは少しだけにして、届いた時点からしっかり飛ばす。
+      const age = clamp(now - t.t, 0, 220);
       receivedThrows += 1;
       balls.push({
-        id: t.i, owner: id,
+        id: t.i, owner: id, color: e.c || '#2e7fb8',
         x: t.x + t.vx * age / 1000, y: t.y + t.vy * age / 1000,
-        vx: t.vx, vy: t.vy, born: now - age,
+        vx: t.vx, vy: t.vy, born: now - age, graceUntil: now + 150,
       });
+      updateSyncInfo();
     });
     // 自分（または自分のCPU）の得点判定
     if (e.lh && e.lh.b) {
@@ -915,7 +920,7 @@ function throwBall(f, dir) {
   f.throws.push(t);
   if (f.throws.length > 6) f.throws = f.throws.slice(-6);
   seenThrows.add(t.i);
-  balls.push({ id: t.i, owner: f.id, x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now });
+  balls.push({ id: t.i, owner: f.id, color: f.color, x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now });
   if (f === me || myBots.has(f.id)) requestSend(true);
   return true;
 }
@@ -1101,7 +1106,8 @@ function updateBalls(dt) {
     b.y += b.vy * dt;
     if (now - b.born > BALL_LIFE || b.x < -10 || b.x > W + 10 || b.y < -10 || b.y > H + 10) continue;
     // 雪の砦に当たる
-    if (FORTS.some((f) => segDist2(f.x, f.y, prevX, prevY, b.x, b.y) < (f.r - 2) * (f.r - 2))) {
+    if (now > (b.graceUntil || 0)
+        && FORTS.some((f) => segDist2(f.x, f.y, prevX, prevY, b.x, b.y) < (f.r - 2) * (f.r - 2))) {
       addSplash(b.x, b.y, '#eaf6ff');
       continue;
     }
@@ -1279,13 +1285,23 @@ function draw() {
     }
     const views = allFightersView().sort((a, b) => a.y - b.y);
     views.forEach(drawFighter);
-    // 雪玉
+    // 雪玉（雪原で見失わないよう、大きく・色付きの縁と軌跡で）
     balls.forEach((b) => {
-      ctx.fillStyle = 'rgba(90,140,180,.3)';
-      ctx.beginPath(); ctx.ellipse(b.x, b.y + 9, BALL_R, 3.4, 0, 0, 6.29); ctx.fill();
+      const sp = Math.hypot(b.vx, b.vy) || 1;
+      ctx.strokeStyle = b.color || '#2e7fb8';
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(b.x - b.vx / sp * 34, b.y - b.vy / sp * 34);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = 'rgba(90,140,180,.35)';
+      ctx.beginPath(); ctx.ellipse(b.x, b.y + 11, BALL_R + 2, 4, 0, 0, 6.29); ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R, 0, 6.29); ctx.fill();
-      ctx.strokeStyle = 'rgba(120,170,210,.9)'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R + 2.5, 0, 6.29); ctx.fill();
+      ctx.strokeStyle = b.color || '#2e7fb8'; ctx.lineWidth = 3; ctx.stroke();
     });
     // しぶき
     const now = Date.now();
