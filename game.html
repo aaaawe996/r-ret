@@ -195,7 +195,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-7';
+const APP_VERSION = 'v2026.12.21-8';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -220,7 +220,7 @@ const BALL_SPEED = 540;
 const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 150;
+const SEND_INTERVAL = 100;
 const HEARTBEAT = 2000;
 const STALE_MS = 30000;
 
@@ -590,6 +590,7 @@ function applySnapshot(snapshot) {
         data: e, dx: e.x, dy: e.y, lastT: e.t, changedAt,
         dvx: e.vx || 0, dvy: e.vy || 0, tvx: e.vx || 0, tvy: e.vy || 0,
         corrX: 0, corrY: 0,
+        buf: [{ t: now, x: e.x, y: e.y, vx: e.vx || 0, vy: e.vy || 0 }],
       };
       remote.set(id, r);
     } else {
@@ -598,16 +599,14 @@ function applySnapshot(snapshot) {
       // （他人の更新で不在の人が生き返らないように）
       if (e.t !== r.lastT) {
         r.lastT = e.t; r.changedAt = now;
-        // 届くまでの遅れの分だけ進めた位置を目標にして、
-        // 表示とのずれは一気に飛ばさず少しずつ直す
-        const ageEst = clamp((now - (e.t || now)) / 1000, 0, 0.35);
-        const tx = e.x + (e.vx || 0) * ageEst;
-        const ty = e.y + (e.vy || 0) * ageEst;
-        if (dist2(r.dx, r.dy, tx, ty) > 200 * 200) {
-          r.dx = tx; r.dy = ty; r.corrX = 0; r.corrY = 0;
+        // 位置の履歴をためて、少し遅らせて補間表示する（瞬間移動防止）。
+        // 大きく飛んだとき（復活など）は履歴を捨ててその場に出す。
+        if (dist2(r.dx, r.dy, e.x, e.y) > 220 * 220) {
+          r.buf = [{ t: now, x: e.x, y: e.y, vx: e.vx || 0, vy: e.vy || 0 }];
+          r.dx = e.x; r.dy = e.y;
         } else {
-          r.corrX = tx - r.dx;
-          r.corrY = ty - r.dy;
+          r.buf.push({ t: now, x: e.x, y: e.y, vx: e.vx || 0, vy: e.vy || 0 });
+          while (r.buf.length > 2 && now - r.buf[0].t > 1200) r.buf.shift();
         }
         r.tvx = e.vx || 0;
         r.tvy = e.vy || 0;
@@ -1068,18 +1067,31 @@ function updateBots(dt) {
 function updateRemote(dt) {
   const now = Date.now();
   remote.forEach((r, id) => {
-    // 相手の速度で予測して進め、ずれは少しずつ直す（カクカク防止）
-    const silent = now - r.changedAt > 650;
-    const tvx = silent ? 0 : r.tvx;
-    const tvy = silent ? 0 : r.tvy;
-    const kv = 1 - Math.exp(-dt * 10);
-    r.dvx += (tvx - r.dvx) * kv;
-    r.dvy += (tvy - r.dvy) * kv;
-    const kc = 1 - Math.exp(-dt * 7);
-    r.dx += r.dvx * dt + r.corrX * kc;
-    r.dy += r.dvy * dt + r.corrY * kc;
-    r.corrX *= Math.exp(-dt * 7);
-    r.corrY *= Math.exp(-dt * 7);
+    // 140ms前の時点を、届いた位置の履歴から補間して表示する。
+    // 予測で進める方式だと方向転換のたびに飛んで見えるため。
+    const renderT = now - 140;
+    const buf = r.buf || [];
+    if (buf.length) {
+      if (renderT <= buf[0].t) {
+        r.dx = buf[0].x; r.dy = buf[0].y;
+      } else if (renderT >= buf[buf.length - 1].t) {
+        const last = buf[buf.length - 1];
+        const ahead = Math.min(renderT - last.t, 120) / 1000;
+        const silent = now - r.changedAt > 650;
+        r.dx = last.x + (silent ? 0 : last.vx) * ahead;
+        r.dy = last.y + (silent ? 0 : last.vy) * ahead;
+      } else {
+        for (let i = 1; i < buf.length; i++) {
+          if (renderT <= buf[i].t) {
+            const a = buf[i - 1], b = buf[i];
+            const f = (renderT - a.t) / Math.max(1, b.t - a.t);
+            r.dx = a.x + (b.x - a.x) * f;
+            r.dy = a.y + (b.y - a.y) * f;
+            break;
+          }
+        }
+      }
+    }
     r.dx = clamp(r.dx, PLAYER_R, W - PLAYER_R);
     r.dy = clamp(r.dy, PLAYER_R, H - PLAYER_R);
     // 長く見えない参加者は掃除する（1回だけ）
