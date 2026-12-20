@@ -193,7 +193,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-2';
+const APP_VERSION = 'v2026.12.21-3';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -220,8 +220,8 @@ const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
 const SEND_INTERVAL = 150;
-const HEARTBEAT = 2500;
-const STALE_MS = 9000;
+const HEARTBEAT = 2000;
+const STALE_MS = 30000;
 
 const FORTS = [
   { x: 240, y: 175, r: 54 },
@@ -406,7 +406,8 @@ function updateSyncInfo() {
 }
 setInterval(() => { if (mode === 'online') requestSend(false); }, HEARTBEAT);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && mode === 'online') requestSend(true);
+  // 画面を離れるときも戻るときも、最新の状態を送っておく
+  if (mode === 'online') requestSend(true);
 });
 
 // ---------- ルーム作成・参加 ----------
@@ -614,7 +615,7 @@ function applySnapshot(snapshot) {
       if (seenThrows.has(t.i)) return;
       seenThrows.add(t.i);
       if (firstSnapshot) return;
-      if (now - t.t > 10000) return;
+      if (now - t.t > 60000) return;
       const age = clamp(now - t.t, 0, 650);
       receivedThrows += 1;
       balls.push({
