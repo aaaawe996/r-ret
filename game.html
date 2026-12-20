@@ -195,7 +195,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-5';
+const APP_VERSION = 'v2026.12.21-6';
 document.getElementById('version').textContent = APP_VERSION;
 
 // ルーレットと同じFirebase・同じ保存先を使う
@@ -221,8 +221,8 @@ const BALL_SPEED = 540;
 const BALL_LIFE = 1500;
 const THROW_COOLDOWN = 550;
 const WIN_SCORE = 10;
-const SEND_INTERVAL = 150;
-const HEARTBEAT = 2000;
+const SEND_INTERVAL = 300; // 無料枠（書き込み1日2万回）を長持ちさせるため
+const HEARTBEAT = 5000;
 const STALE_MS = 30000;
 
 const FORTS = [
@@ -365,10 +365,12 @@ function entryOf(f) {
 let sendTimer = null, lastSentAt = 0;
 let sendInFlight = 0, sendDirty = false;
 let sentCount = 0, ackMsEma = 0, receivedThrows = 0, lastThrowDelay = null;
+let quotaBackoffUntil = 0;
 function requestSend(immediate) {
   if (mode !== 'online' || !roomRef) return;
+  if (Date.now() < quotaBackoffUntil) return; // 上限到達時は送り直して悪化させない
   const now = Date.now();
-  const wait = immediate ? Math.max(0, 70 - (now - lastSentAt)) : SEND_INTERVAL;
+  const wait = immediate ? Math.max(0, 150 - (now - lastSentAt)) : SEND_INTERVAL;
   if (sendTimer) { if (!immediate) return; clearTimeout(sendTimer); }
   sendTimer = setTimeout(sendState, wait);
 }
@@ -399,6 +401,9 @@ async function sendState() {
           updatedAt: Date.now(), updatedBy: myUid,
         }, { merge: true });
       } catch (e2) { showGameStatus('同期エラー: ' + (e2.code || e2.message), true); }
+    } else if (e && e.code === 'resource-exhausted') {
+      quotaBackoffUntil = Date.now() + 60000;
+      showGameStatus('今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します', true);
     } else {
       showGameStatus('同期エラー: ' + (e.code || e.message), true);
     }
@@ -484,7 +489,7 @@ async function createRoom() {
     startOnline(code);
   } catch (e) {
     console.warn(e);
-    setLobbyStatus('作成できませんでした: ' + (e.code || e.message), true);
+    setLobbyStatus(e && e.code === 'resource-exhausted' ? '今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します' : '作成できませんでした: ' + (e.code || e.message), true);
   } finally { setBusy(false); }
 }
 
@@ -510,7 +515,7 @@ async function joinRoom() {
     startOnline(code);
   } catch (e) {
     console.warn(e);
-    setLobbyStatus('参加できませんでした: ' + (e.code || e.message), true);
+    setLobbyStatus(e && e.code === 'resource-exhausted' ? '今日の無料枠を使い切ってしまいました。日本時間17時ごろに回復します' : '参加できませんでした: ' + (e.code || e.message), true);
   } finally { setBusy(false); }
 }
 
