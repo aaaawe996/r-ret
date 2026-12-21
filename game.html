@@ -229,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-18';
+const APP_VERSION = 'v2026.12.21-19';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -346,13 +346,13 @@ const GAME_MODES = {
 };
 const CHARACTERS = {
   snowman: { name: '⛄ 雪だるま', desc: 'HP3・速さ標準・バランス型', hp: 3, speed: 225, cool: 1 },
-  penguin: { name: '🐧 ペンギン', desc: 'HP2・足が速い', hp: 2, speed: 268, cool: 1 },
+  penguin: { name: '🐧 ペンギン', desc: 'HP3・足が速い・投げる間隔やや長め', hp: 3, speed: 258, cool: 1.1 },
   bear: { name: '🐻‍❄️ シロクマ', desc: 'HP5・足は遅い・投げる間隔やや長め', hp: 5, speed: 192, cool: 1.15 },
   rabbit: { name: '🐰 雪うさぎ', desc: 'HP3・投げる間隔が短い', hp: 3, speed: 238, cool: 0.62 },
 };
 const WEAPONS = {
   snow: { name: '雪玉', desc: '標準の大きさと速さ', cool: 550, speed: 540, r: 7, dmg: 1 },
-  small: { name: '小雪玉', desc: '小さいけど連射できる', cool: 330, speed: 585, r: 5, dmg: 1 },
+  small: { name: '小雪玉', desc: '連射できるけど0.5ダメージ', cool: 300, speed: 585, r: 5, dmg: 0.5 },
   ice: { name: '氷玉', desc: '当たると相手が少し遅くなる', cool: 720, speed: 500, r: 7, dmg: 1, slow: 1800 },
   rapid: { name: '連射小雪玉', desc: 'ものすごく速く連射できる', cool: 185, speed: 600, r: 5, dmg: 1, pickup: true, icon: '✨' },
   scatter: { name: '散弾雪玉', desc: '3方向に一度に投げる', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
@@ -1038,7 +1038,7 @@ function updateScoreboard() {
       + (isBattle() && p.alive ? '・' + (WEAPONS[p.weapon] || WEAPONS.snow).name : '')
       + (p.alive ? '' : ' 💤');
     const hearts = document.createElement('span');
-    hearts.textContent = '❤'.repeat(clamp(p.hp, 0, 5));
+    hearts.textContent = '❤'.repeat(Math.floor(clamp(p.hp, 0, 5))) + (p.hp % 1 ? '💗' : '');
     hearts.style.fontSize = '11px';
     const sc = document.createElement('span');
     sc.className = 'scoreNum'; sc.textContent = p.score + '点';
@@ -1665,7 +1665,7 @@ function drawFighter(p) {
   ctx.fillText(label, 0, -PLAYER_R - 22);
   const maxHp = p.maxHp || 3;
   for (let i = 0; i < maxHp; i++) {
-    ctx.fillStyle = i < p.hp ? '#e84393' : 'rgba(160,180,200,.55)';
+    ctx.fillStyle = i + 1 <= p.hp ? '#e84393' : (i + 0.5 <= p.hp ? '#f8a5c2' : 'rgba(160,180,200,.55)');
     ctx.beginPath();
     ctx.arc((i - (maxHp - 1) / 2) * 13, -PLAYER_R - 12, 4.4, 0, 6.29);
     ctx.fill();
