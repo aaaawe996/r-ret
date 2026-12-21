@@ -229,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-13';
+const APP_VERSION = 'v2026.12.21-14';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -394,11 +394,11 @@ function currentItem() {
   // 全員の画面で同じ場所・同じ武器になるよう、番号から決める
   let seed = (lastResetAt % 100000) * 31 + idx * 7919;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
-  const points = [
-    { x: 480, y: 95 }, { x: 480, y: 505 }, { x: 115, y: 300 }, { x: 845, y: 300 },
-    { x: 240, y: 300 }, { x: 720, y: 300 }, { x: 480, y: 300 },
-    { x: 200, y: 110 }, { x: 760, y: 490 },
-  ].filter((pt) => !stage().obstacles.some((o) => dist2(pt.x, pt.y, o.x, o.y) < (o.r + 26) * (o.r + 26))
+  const candidates = [];
+  for (const x of [90, 200, 360, 480, 600, 760, 870]) {
+    for (const y of [80, 180, 300, 420, 520]) candidates.push({ x, y });
+  }
+  const points = candidates.filter((pt) => !stage().obstacles.some((o) => dist2(pt.x, pt.y, o.x, o.y) < (o.r + 26) * (o.r + 26))
     && !stage().walls.some((w) => pt.x > w.x - 26 && pt.x < w.x + w.w + 26 && pt.y > w.y - 26 && pt.y < w.y + w.h + 26));
   if (!points.length) return null;
   const kinds = Object.keys(WEAPONS).filter((k) => WEAPONS[k].pickup);
