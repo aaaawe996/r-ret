@@ -195,7 +195,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-8';
+const APP_VERSION = 'v2026.12.21-9';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -414,6 +414,7 @@ function updateSyncInfo() {
 }
 setInterval(() => { if (mode === 'online') requestSend(false); }, HEARTBEAT);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetInputs();
   // 画面を離れるときも戻るときも、最新の状態を送っておく
   if (mode === 'online') requestSend(true);
 });
@@ -799,6 +800,20 @@ window.addEventListener('keydown', (e) => {
 });
 window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 
+// 入力が入りっぱなしになるのを防ぐ。指やキーを離した合図は、
+// 通知・画面切替・長押しメニューなどで取りこぼすことがあるため、
+// 怪しい場面では全部リセットする。
+function resetInputs() {
+  Object.keys(keys).forEach((k) => { keys[k] = false; });
+  joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+  const knob = $('joyKnob');
+  if (knob) knob.style.transform = 'translate(-50%,-50%)';
+  aiming.active = false; aiming.id = null; aiming.source = null;
+  mouse.active = false;
+}
+window.addEventListener('blur', resetInputs);
+window.addEventListener('pagehide', resetInputs);
+
 let cachedRect = null;
 window.addEventListener('resize', () => { cachedRect = null; resizeCanvas(); });
 window.addEventListener('scroll', () => { cachedRect = null; }, { passive: true });
@@ -828,6 +843,7 @@ cv.addEventListener('pointerdown', (e) => {
     throwBall(me, norm(p.x - me.x, p.y - me.y));
     return;
   }
+  if (aiming.active) return;
   // タッチ: 押したままドラッグで方向を自由に変え、離すと投げる
   aiming.active = true; aiming.id = e.pointerId; aiming.source = 'canvas';
   try { cv.setPointerCapture(e.pointerId); } catch (err) {}
@@ -842,6 +858,8 @@ function endCanvasAim(e, fire) {
 }
 cv.addEventListener('pointerup', (e) => endCanvasAim(e, true));
 cv.addEventListener('pointercancel', (e) => endCanvasAim(e, false));
+cv.addEventListener('lostpointercapture', (e) => endCanvasAim(e, false));
+cv.addEventListener('contextmenu', (e) => e.preventDefault());
 
 // スティックはゲーム画面の下の専用エリアで受ける
 const joyBase = $('joyBase');
@@ -852,11 +870,13 @@ function updateJoy(e) {
   let dy = (e.clientY - (joyRect.top + joyRect.height / 2)) / 44;
   const len = Math.hypot(dx, dy);
   if (len > 1) { dx /= len; dy /= len; }
+  if (len < 0.14) { dx = 0; dy = 0; }
   joy.dx = dx; joy.dy = dy;
   joyKnob.style.transform = `translate(calc(-50% + ${dx * 34}px), calc(-50% + ${dy * 34}px))`;
 }
 joyBase.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (joy.active && e.pointerId !== joy.id) return;
   joy.active = true; joy.id = e.pointerId;
   joyRect = joyBase.getBoundingClientRect();
   try { joyBase.setPointerCapture(e.pointerId); } catch (err) {}
@@ -873,10 +893,12 @@ function endJoy(e) {
 }
 joyBase.addEventListener('pointerup', endJoy);
 joyBase.addEventListener('pointercancel', endJoy);
+joyBase.addEventListener('lostpointercapture', endJoy);
+joyBase.addEventListener('contextmenu', (e) => e.preventDefault());
 const throwBtn = $('throwBtn');
 throwBtn.addEventListener('pointerdown', (e) => {
   e.preventDefault();
-  if (!me || mode === 'lobby') return;
+  if (!me || mode === 'lobby' || aiming.active) return;
   aiming.active = true; aiming.id = e.pointerId; aiming.source = 'button';
   aiming.startX = e.clientX; aiming.startY = e.clientY;
   try { throwBtn.setPointerCapture(e.pointerId); } catch (err) {}
@@ -895,6 +917,17 @@ function endButtonAim(e, fire) {
 }
 throwBtn.addEventListener('pointerup', (e) => endButtonAim(e, true));
 throwBtn.addEventListener('pointercancel', (e) => endButtonAim(e, false));
+throwBtn.addEventListener('lostpointercapture', (e) => endButtonAim(e, false));
+throwBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// 最後の砦: どこで離しても、入りっぱなしの入力を終わらせる
+function endAnyPointer(e) {
+  endJoy(e);
+  endCanvasAim(e, false);
+  endButtonAim(e, false);
+}
+window.addEventListener('pointerup', endAnyPointer);
+window.addEventListener('pointercancel', endAnyPointer);
 
 function norm(x, y) {
   const len = Math.hypot(x, y) || 1;
