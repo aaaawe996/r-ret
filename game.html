@@ -229,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-17';
+const APP_VERSION = 'v2026.12.21-18';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -358,7 +358,7 @@ const WEAPONS = {
   scatter: { name: '散弾雪玉', desc: '3方向に一度に投げる', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
   big: { name: '大玉', desc: '大きくて遅い・2ダメージ', cool: 950, speed: 430, r: 14, dmg: 2, pickup: true, icon: '🔵' },
   frost: { name: '凍結玉', desc: '当たると相手がしばらく遅くなる', cool: 620, speed: 520, r: 8, dmg: 1, slow: 3600, pickup: true, icon: '🧊' },
-  knock: { name: 'ノックバック玉', desc: '当たると相手を大きく吹き飛ばす', cool: 800, speed: 520, r: 8, dmg: 1, knock: 120, pickup: true, icon: '💨' },
+  knock: { name: 'ノックバック玉', desc: '当たると相手を吹き飛ばす・投げる間隔長め', cool: 850, speed: 520, r: 8, dmg: 1, knock: 100 },
 };
 let gameMode = 'classic';
 let selectedMode = localStorage.getItem('snow_mode');
