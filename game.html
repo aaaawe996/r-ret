@@ -204,7 +204,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-10';
+const APP_VERSION = 'v2026.12.21-11';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -284,6 +284,16 @@ const STAGES = {
       { x: 636, y: 350, w: 24, h: 165 },
       { x: 410, y: 115, w: 140, h: 24 },
       { x: 410, y: 461, w: 140, h: 24 },
+      { x: 465, y: 175, w: 24, h: 85 },
+      { x: 465, y: 340, w: 24, h: 85 },
+      { x: 120, y: 285, w: 120, h: 24 },
+      { x: 720, y: 285, w: 120, h: 24 },
+      { x: 150, y: 120, w: 110, h: 24 },
+      { x: 700, y: 120, w: 110, h: 24 },
+      { x: 150, y: 456, w: 110, h: 24 },
+      { x: 700, y: 456, w: 110, h: 24 },
+      { x: 360, y: 250, w: 90, h: 24 },
+      { x: 510, y: 326, w: 90, h: 24 },
     ],
   },
 };
@@ -1121,7 +1131,7 @@ function moveFighter(f, mx, my, dt, speed) {
     f.dirX = mx / len;
     f.dirY = my / len;
   }
-  const k = 1 - Math.exp(-dt * (onIce(f) ? 2.4 : 15));
+  const k = 1 - Math.exp(-dt * (onIce(f) ? 1.05 : 15));
   f.vx += (dvx - f.vx) * k;
   f.vy += (dvy - f.vy) * k;
   if (dvx === 0 && dvy === 0 && Math.hypot(f.vx, f.vy) < 3) { f.vx = 0; f.vy = 0; }
@@ -1466,7 +1476,7 @@ function buildBackground() {
     c.font = 'bold 15px sans-serif'; c.textAlign = 'center';
     c.fillText('🧊 滑るよ！', ice.x, ice.y + ice.ry - 14);
   }
-  TREES.forEach((t) => drawTree(c, t.x, t.y, 0.9));
+  if (stageId !== 'forest') TREES.forEach((t) => drawTree(c, t.x, t.y, 0.9));
   st.walls.forEach((w) => drawWall(c, w));
   st.obstacles.forEach((o) => {
     if (o.type === 'tree') drawTree(c, o.x, o.y, 1.35);
