@@ -229,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-14';
+const APP_VERSION = 'v2026.12.21-15';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -889,12 +889,18 @@ function applySnapshot(snapshot) {
       // 進めるのは少しだけにして、届いた時点からしっかり飛ばす。
       const age = clamp(now - t.t, 0, 220);
       receivedThrows += 1;
-      balls.push({
-        id: t.i, owner: id, color: e.c || '#2e7fb8',
-        kind: t.k || 'snow', r: t.r || BALL_R, dmg: t.d || 1, slow: t.sl || 0,
-        x: t.x + t.vx * age / 1000, y: t.y + t.vy * age / 1000,
-        vx: t.vx, vy: t.vy, born: now - age, graceUntil: now + 150,
-      });
+      const sx = t.x + t.vx * age / 1000, sy = t.y + t.vy * age / 1000;
+      // 進めた区間で壁や障害物に当たっていたら、壁の向こうに出現させない
+      if (ballHitsWall(t.x, t.y, sx, sy, t.r || BALL_R)) {
+        addSplash(sx, sy, '#eaf6ff');
+      } else {
+        balls.push({
+          id: t.i, owner: id, color: e.c || '#2e7fb8',
+          kind: t.k || 'snow', r: t.r || BALL_R, dmg: t.d || 1, slow: t.sl || 0,
+          x: sx, y: sy,
+          vx: t.vx, vy: t.vy, born: now - age,
+        });
+      }
       updateSyncInfo();
     });
     // 自分（または自分のCPU）の得点判定
@@ -1480,6 +1486,12 @@ function segDist2(px, py, x1, y1, x2, y2) {
   t = clamp(t, 0, 1);
   return dist2(px, py, x1 + dx * t, y1 + dy * t);
 }
+function ballHitsWall(x1, y1, x2, y2, r) {
+  const pad = Math.max(0, (r || BALL_R) - 2);
+  return stage().obstacles.some((o) => segDist2(o.x, o.y, x1, y1, x2, y2) < (o.r + pad) * (o.r + pad))
+    || stage().walls.some((w) => segHitsRect(x1, y1, x2, y2,
+      { x: w.x - pad, y: w.y - pad, w: w.w + pad * 2, h: w.h + pad * 2 }));
+}
 function updateBalls(dt) {
   const now = Date.now();
   const kept = [];
@@ -1489,10 +1501,8 @@ function updateBalls(dt) {
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     if (now - b.born > BALL_LIFE || b.x < -10 || b.x > W + 10 || b.y < -10 || b.y > H + 10) continue;
-    // 雪の砦に当たる
-    if (now > (b.graceUntil || 0)
-        && (stage().obstacles.some((o) => segDist2(o.x, o.y, prevX, prevY, b.x, b.y) < (o.r - 2) * (o.r - 2))
-          || stage().walls.some((w) => segHitsRect(prevX, prevY, b.x, b.y, w)))) {
+    // 壁や障害物に当たる
+    if (ballHitsWall(prevX, prevY, b.x, b.y, b.r)) {
       addSplash(b.x, b.y, '#eaf6ff');
       continue;
     }
