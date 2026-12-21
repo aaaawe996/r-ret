@@ -128,6 +128,12 @@
     <input type="text" id="nameInput" maxlength="10" placeholder="例：はやし">
     <label>マフラーの色</label>
     <div class="colors" id="colorRow"></div>
+    <label>モード（ルームを作る人／練習のときに選べます）</label>
+    <div class="stages" id="modeRow"></div>
+    <label>使用キャラ（バトルモード用）</label>
+    <div class="stages" id="charRow"></div>
+    <label>初期武器（バトルモード用）</label>
+    <div class="stages" id="weaponRow"></div>
     <label>ステージ（ルームを作る人／練習のときに選べます）</label>
     <div class="stages" id="stageRow"></div>
 
@@ -151,6 +157,7 @@
       ・雪玉を当てると <b>1点</b>、3回当たると雪だるまになって少し休憩<br>
       ・雪の砦（まるい雪山）の陰に隠れると雪玉を防げます<br>
       ・ステージは「いつもの雪原」「氷の湖（滑る）」「雪の森（木が盾になる）」「雪の砦（壁と通路）」から選べます<br>
+      ・<b>クラシック</b>は今までの雪合戦（先に10点）。<b>バトル</b>はキャラと初期武器を選んで、落ちている強い武器を拾いながら戦い、最後まで生き残った人が優勝です<br>
       ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
       ・スマホ：<b>画面下のスティック</b>で移動、<b>画面を押したままドラッグ</b>で雪玉の方向を決めて、離すと投げる
     </div>
@@ -181,7 +188,7 @@
 
     <div class="below">
       <div class="panel">
-        <h2>🏆 スコア（先に10点で優勝）</h2>
+        <h2 id="scoreTitle">🏆 スコア（先に10点で優勝）</h2>
         <ul id="scoreboard"></ul>
         <div id="syncInfo" style="margin-top:8px;font-size:12px;color:#7d9db4"></div>
       </div>
@@ -204,7 +211,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-11';
+const APP_VERSION = 'v2026.12.21-12';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -313,11 +320,94 @@ function onIce(f) {
   const dx = (f.x - ice.x) / ice.rx, dy = (f.y - ice.y) / ice.ry;
   return dx * dx + dy * dy <= 1;
 }
+// ---------- モード・キャラ・武器（バトルモード） ----------
+const GAME_MODES = {
+  classic: { name: 'クラシック' },
+  battle: { name: 'バトル' },
+};
+const CHARACTERS = {
+  snowman: { name: '⛄ 雪だるま', hp: 3, speed: 225, cool: 1 },
+  penguin: { name: '🐧 ペンギン', hp: 2, speed: 268, cool: 1 },
+  bear: { name: '🐻‍❄️ シロクマ', hp: 5, speed: 192, cool: 1.15 },
+  rabbit: { name: '🐰 雪うさぎ', hp: 3, speed: 238, cool: 0.62 },
+};
+const WEAPONS = {
+  snow: { name: '雪玉', cool: 550, speed: 540, r: 7, dmg: 1 },
+  small: { name: '小雪玉', cool: 330, speed: 585, r: 5, dmg: 1 },
+  ice: { name: '氷玉', cool: 720, speed: 500, r: 7, dmg: 1, slow: 1800 },
+  rapid: { name: '連射小雪玉', cool: 185, speed: 600, r: 5, dmg: 1, pickup: true, icon: '✨' },
+  scatter: { name: '散弾雪玉', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
+  big: { name: '大玉', cool: 950, speed: 430, r: 14, dmg: 2, pickup: true, icon: '🔵' },
+  frost: { name: '凍結玉', cool: 620, speed: 520, r: 8, dmg: 1, slow: 3600, pickup: true, icon: '🧊' },
+};
+let gameMode = 'classic';
+let selectedMode = localStorage.getItem('snow_mode');
+if (!GAME_MODES[selectedMode]) selectedMode = 'classic';
+let selectedChar = localStorage.getItem('snow_char');
+if (!CHARACTERS[selectedChar]) selectedChar = 'snowman';
+let selectedWeapon = localStorage.getItem('snow_weapon');
+if (!WEAPONS[selectedWeapon] || WEAPONS[selectedWeapon].pickup) selectedWeapon = 'snow';
+function isBattle() { return gameMode === 'battle'; }
+function setGameMode(id) {
+  if (!GAME_MODES[id]) id = 'classic';
+  gameMode = id;
+  const title = $('scoreTitle');
+  if (title) title.textContent = isBattle()
+    ? '🏆 最後まで生き残れ！' : '🏆 スコア（先に10点で優勝）';
+  updateRoomBadge();
+}
+function charOf(f) { return CHARACTERS[f.char] || CHARACTERS.snowman; }
+function weaponOf(f) {
+  if (!isBattle()) return WEAPONS.snow;
+  if (f.weaponUntil && Date.now() > f.weaponUntil) {
+    f.weapon = f.initWeapon || 'snow';
+    f.weaponUntil = 0;
+  }
+  return WEAPONS[f.weapon] || WEAPONS.snow;
+}
+const pickedItems = new Set();
+function currentItem() {
+  if (!isBattle() || mode === 'lobby' || !lastResetAt) return null;
+  const elapsed = Date.now() - lastResetAt - 8000;
+  if (elapsed < 0) return null;
+  const idx = Math.floor(elapsed / 14000);
+  const id = 'it' + lastResetAt + '_' + idx;
+  if (pickedItems.has(id)) return null;
+  // 全員の画面で同じ場所・同じ武器になるよう、番号から決める
+  let seed = (lastResetAt % 100000) * 31 + idx * 7919;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const points = [
+    { x: 480, y: 95 }, { x: 480, y: 505 }, { x: 115, y: 300 }, { x: 845, y: 300 },
+    { x: 240, y: 300 }, { x: 720, y: 300 }, { x: 480, y: 300 },
+    { x: 200, y: 110 }, { x: 760, y: 490 },
+  ].filter((pt) => !stage().obstacles.some((o) => dist2(pt.x, pt.y, o.x, o.y) < (o.r + 26) * (o.r + 26))
+    && !stage().walls.some((w) => pt.x > w.x - 26 && pt.x < w.x + w.w + 26 && pt.y > w.y - 26 && pt.y < w.y + w.h + 26));
+  if (!points.length) return null;
+  const kinds = Object.keys(WEAPONS).filter((k) => WEAPONS[k].pickup);
+  const pt = points[Math.floor(rnd() * points.length)];
+  const kind = kinds[Math.floor(rnd() * kinds.length)];
+  return { id, kind, x: pt.x, y: pt.y };
+}
+function tryPickup(f) {
+  if (!isBattle() || !f.alive) return;
+  const item = currentItem();
+  if (!item) return;
+  if (dist2(f.x, f.y, item.x, item.y) < 36 * 36) {
+    pickedItems.add(item.id);
+    f.pk = item.id;
+    f.weapon = item.kind;
+    f.weaponUntil = Date.now() + 20000;
+    if (f === me) showGameStatus('武器を拾った！ ' + WEAPONS[item.kind].name + '（20秒間）');
+    requestSend(true);
+    updateScoreboard();
+  }
+}
+
 function updateRoomBadge() {
   const badge = $('roomBadge');
   if (!badge || mode === 'lobby') return;
   badge.textContent = (mode === 'online' ? 'ルーム ' + roomCode : 'CPUと練習中')
-    + '｜' + stage().name;
+    + '｜' + GAME_MODES[gameMode].name + '｜' + stage().name;
 }
 const SPAWNS = [
   { x: 90, y: 90 }, { x: 870, y: 90 }, { x: 90, y: 510 }, { x: 870, y: 510 },
@@ -356,6 +446,26 @@ COLORS.forEach((c) => {
   colorRow.appendChild(b);
 });
 
+function makeChoiceRow(elId, options, selected, storageKey, onSelect) {
+  const row = $(elId);
+  Object.keys(options).forEach((id) => {
+    const b = document.createElement('button');
+    b.className = 'stageBtn' + (id === selected ? ' selected' : '');
+    b.textContent = options[id].name;
+    b.onclick = () => {
+      localStorage.setItem(storageKey, id);
+      row.querySelectorAll('.stageBtn').forEach((el) => el.classList.remove('selected'));
+      b.classList.add('selected');
+      onSelect(id);
+    };
+    row.appendChild(b);
+  });
+}
+makeChoiceRow('modeRow', GAME_MODES, selectedMode, 'snow_mode', (id) => { selectedMode = id; });
+makeChoiceRow('charRow', CHARACTERS, selectedChar, 'snow_char', (id) => { selectedChar = id; });
+makeChoiceRow('weaponRow',
+  Object.fromEntries(Object.entries(WEAPONS).filter(([, w]) => !w.pickup)),
+  selectedWeapon, 'snow_weapon', (id) => { selectedWeapon = id; });
 const stageRow = $('stageRow');
 Object.keys(STAGES).forEach((id) => {
   const b = document.createElement('button');
@@ -381,11 +491,15 @@ let firstSnapshot = true;
 let lastResetAt = 0;
 let winShownForReset = -1;
 
-function newFighter(id, name, color, spawn) {
+function newFighter(id, name, color, spawn, char, weapon) {
+  const ch = CHARACTERS[char] ? char : 'snowman';
+  const wp = (WEAPONS[weapon] && !WEAPONS[weapon].pickup) ? weapon : 'snow';
+  const maxHp = isBattle() ? CHARACTERS[ch].hp : 3;
   return {
-    id, name, color,
+    id, name, color, char: ch, initWeapon: wp, weapon: wp, weaponUntil: 0,
+    slowUntil: 0, pk: null, maxHp,
     x: spawn.x, y: spawn.y, vx: 0, vy: 0, dirX: 1, dirY: 0,
-    hp: 3, score: 0, deaths: 0, alive: true,
+    hp: maxHp, score: 0, deaths: 0, alive: true,
     respawnAt: 0, invulnUntil: 0, lastThrowAt: 0,
     lastHit: null, throws: [], bot: false, owner: null,
   };
@@ -460,6 +574,7 @@ function entryOf(f) {
     dx: Math.round(f.dirX * 100) / 100, dy: Math.round(f.dirY * 100) / 100,
     hp: f.hp, sc: f.score, dth: f.deaths, al: f.alive,
     lh: f.lastHit, th: f.throws.slice(-6),
+    ch: f.char, wp: f.weapon, pk: f.pk || null, mh: f.maxHp,
     bot: !!f.bot, owner: f.owner || null,
     t: Date.now(),
   };
@@ -559,10 +674,11 @@ async function createRoom() {
       const snap = await withTimeout(fb.get(ref), 10000, 'ルーム確認');
       if (!snap.exists()) {
         setStage(selectedStage);
-        me = newFighter(myId, myName(), myColor, randomSpawn());
+        setGameMode(selectedMode);
+        me = newFighter(myId, myName(), myColor, randomSpawn(), selectedChar, selectedWeapon);
         lastResetAt = Date.now();
         await withTimeout(fb.set(ref, {
-          meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt, stage: stageId },
+          meta: { game: 'snow', createdAt: Date.now(), resetAt: lastResetAt, stage: stageId, mode: gameMode },
           players: { [me.id]: entryOf(me) },
         }), 10000, 'ルーム作成');
         created = true;
@@ -595,7 +711,8 @@ async function joinRoom() {
       return;
     }
     setStage(data.meta.stage || 'plain');
-    me = newFighter(myId, myName(), myColor, randomSpawn());
+    setGameMode(data.meta.mode || 'classic');
+    me = newFighter(myId, myName(), myColor, randomSpawn(), selectedChar, selectedWeapon);
     startOnline(code);
   } catch (e) {
     console.warn(e);
@@ -609,7 +726,7 @@ function startOnline(code) {
   roomRef = roomRefFor(code);
   firstSnapshot = true;
   remote.clear(); balls = []; splashes = [];
-  seenThrows.clear(); scoredHits.clear(); cleanedStale.clear();
+  seenThrows.clear(); scoredHits.clear(); cleanedStale.clear(); pickedItems.clear();
   myBots.clear();
   $('lobby').classList.add('hidden');
   $('game').classList.remove('hidden');
@@ -632,11 +749,12 @@ function startOnline(code) {
 
 function startPractice() {
   setStage(selectedStage);
+  setGameMode(selectedMode);
   mode = 'local';
   roomCode = '';
-  me = newFighter(myId, myName(), myColor, randomSpawn());
+  me = newFighter(myId, myName(), myColor, randomSpawn(), selectedChar, selectedWeapon);
   remote.clear(); balls = []; splashes = [];
-  seenThrows.clear(); scoredHits.clear(); myBots.clear();
+  seenThrows.clear(); scoredHits.clear(); myBots.clear(); pickedItems.clear();
   lastResetAt = Date.now();
   $('lobby').classList.add('hidden');
   $('game').classList.remove('hidden');
@@ -672,6 +790,7 @@ async function leaveRoom() {
 function applySnapshot(snapshot) {
   const meta = snapshot.meta || {};
   if (meta.stage && meta.stage !== stageId) setStage(meta.stage);
+  if (meta.mode && meta.mode !== gameMode) setGameMode(meta.mode);
   if (typeof meta.resetAt === 'number') {
     if (firstSnapshot) {
       lastResetAt = meta.resetAt;
@@ -686,6 +805,7 @@ function applySnapshot(snapshot) {
     if (id === me.id || myBots.has(id)) return;
     const e = players[id];
     if (!e || typeof e.x !== 'number') return;
+    if (e.pk) pickedItems.add(e.pk);
     let r = remote.get(id);
     if (!r) {
       // すでに古い記録（退出した人の残り）は、最初から不在として扱う
@@ -734,6 +854,7 @@ function applySnapshot(snapshot) {
       receivedThrows += 1;
       balls.push({
         id: t.i, owner: id, color: e.c || '#2e7fb8',
+        kind: t.k || 'snow', r: t.r || BALL_R, dmg: t.d || 1, slow: t.sl || 0,
         x: t.x + t.vx * age / 1000, y: t.y + t.vy * age / 1000,
         vx: t.vx, vy: t.vy, born: now - age, graceUntil: now + 150,
       });
@@ -764,8 +885,11 @@ function applySnapshot(snapshot) {
 }
 
 function applyReset() {
+  pickedItems.clear();
   const resetFighter = (f) => {
-    f.score = 0; f.deaths = 0; f.hp = 3; f.alive = true; f.vx = 0; f.vy = 0;
+    f.maxHp = isBattle() ? charOf(f).hp : 3;
+    f.score = 0; f.deaths = 0; f.hp = f.maxHp; f.alive = true; f.vx = 0; f.vy = 0;
+    f.weapon = f.initWeapon || 'snow'; f.weaponUntil = 0; f.slowUntil = 0; f.pk = null;
     const s = randomSpawn(); f.x = s.x; f.y = s.y;
     f.invulnUntil = Date.now() + 1500;
     f.lastHit = null; f.throws = [];
@@ -802,7 +926,9 @@ function addBot() {
   const id = 'bot_' + myId.slice(1) + '_' + botCounter;
   const usedNames = new Set([...myBots.values()].map((b) => b.name));
   const name = BOT_NAMES.find((n) => !usedNames.has(n)) || ('CPU' + botCounter);
-  const bot = newFighter(id, name, COLORS[(botCounter + 2) % COLORS.length], randomSpawn());
+  const bot = newFighter(id, name, COLORS[(botCounter + 2) % COLORS.length], randomSpawn(),
+    pick(Object.keys(CHARACTERS)),
+    pick(Object.keys(WEAPONS).filter((k) => !WEAPONS[k].pickup)));
   bot.bot = true;
   bot.owner = myId;
   bot.ai = { strafeDir: Math.random() < 0.5 ? -1 : 1, strafeUntil: 0, nextThrow: Date.now() + rand(800, 2000) };
@@ -840,11 +966,11 @@ function activeRemote() {
 function allFightersView() {
   // 表示・判定用の統一リスト
   const list = [];
-  if (me) list.push({ id: me.id, name: me.name, color: me.color, x: me.x, y: me.y, dirX: me.dirX, dirY: me.dirY, hp: me.hp, score: me.score, alive: me.alive, invuln: Date.now() < me.invulnUntil, bot: false, isMe: true, t: Date.now() });
-  myBots.forEach((b) => list.push({ id: b.id, name: b.name, color: b.color, x: b.x, y: b.y, dirX: b.dirX, dirY: b.dirY, hp: b.hp, score: b.score, alive: b.alive, invuln: Date.now() < b.invulnUntil, bot: true, isMe: false, t: Date.now() }));
+  if (me) list.push({ id: me.id, name: me.name, color: me.color, char: me.char, weapon: me.weapon, maxHp: me.maxHp, x: me.x, y: me.y, dirX: me.dirX, dirY: me.dirY, hp: me.hp, score: me.score, alive: me.alive, invuln: Date.now() < me.invulnUntil, bot: false, isMe: true, t: Date.now() });
+  myBots.forEach((b) => list.push({ id: b.id, name: b.name, color: b.color, char: b.char, weapon: b.weapon, maxHp: b.maxHp, x: b.x, y: b.y, dirX: b.dirX, dirY: b.dirY, hp: b.hp, score: b.score, alive: b.alive, invuln: Date.now() < b.invulnUntil, bot: true, isMe: false, t: Date.now() }));
   activeRemote().forEach(({ id, r }) => {
     const e = r.data;
-    list.push({ id, name: e.n || 'ななし', color: e.c || '#888', x: r.dx, y: r.dy, dirX: e.dx || 1, dirY: e.dy || 0, hp: e.hp, score: e.sc || 0, alive: e.al !== false, invuln: false, bot: !!e.bot, isMe: false, t: e.t || 0 });
+    list.push({ id, name: e.n || 'ななし', color: e.c || '#888', char: e.ch || 'snowman', weapon: e.wp || 'snow', maxHp: e.mh || 3, x: r.dx, y: r.dy, dirX: e.dx || 1, dirY: e.dy || 0, hp: e.hp, score: e.sc || 0, alive: e.al !== false, invuln: false, bot: !!e.bot, isMe: false, t: e.t || 0 });
   });
   return list;
 }
@@ -852,7 +978,7 @@ let lastScoreSig = '';
 function updateScoreboard() {
   if (!me) return;
   const list = allFightersView().sort((a, b) => b.score - a.score);
-  const sig = list.map((p) => [p.id, p.name, p.score, p.hp, p.alive].join(':')).join('|');
+  const sig = list.map((p) => [p.id, p.name, p.score, p.hp, p.alive, p.weapon, gameMode].join(':')).join('|');
   if (sig === lastScoreSig) return;
   lastScoreSig = sig;
   $('playerCount').textContent = list.length + '人で対戦中';
@@ -863,9 +989,11 @@ function updateScoreboard() {
     const dot = document.createElement('span');
     dot.className = 'dot'; dot.style.background = p.color;
     const name = document.createElement('span');
-    name.textContent = p.name + (p.isMe ? '（あなた）' : '') + (p.bot ? ' 🤖' : '') + (p.alive ? '' : ' 💤');
+    name.textContent = p.name + (p.isMe ? '（あなた）' : '') + (p.bot ? ' 🤖' : '')
+      + (isBattle() && p.alive ? '・' + (WEAPONS[p.weapon] || WEAPONS.snow).name : '')
+      + (p.alive ? '' : ' 💤');
     const hearts = document.createElement('span');
-    hearts.textContent = '❤'.repeat(clamp(p.hp, 0, 3));
+    hearts.textContent = '❤'.repeat(clamp(p.hp, 0, 5));
     hearts.style.fontSize = '11px';
     const sc = document.createElement('span');
     sc.className = 'scoreNum'; sc.textContent = p.score + '点';
@@ -873,12 +1001,19 @@ function updateScoreboard() {
     ul.appendChild(li);
   });
 }
-setInterval(() => { if (mode !== 'lobby') updateScoreboard(); }, 1500);
+setInterval(() => { if (mode !== 'lobby') { updateScoreboard(); checkWin(); } }, 1500);
 
 function checkWin() {
   if (mode === 'lobby' || winShownForReset === lastResetAt) return;
-  // リセット直後は古いスコアが残っていることがあるので、リセット後に更新された人だけ見る
-  const winner = allFightersView().find((p) => p.score >= WIN_SCORE && p.t > lastResetAt);
+  let winner = null;
+  if (isBattle()) {
+    const list = allFightersView();
+    const alive = list.filter((p) => p.alive);
+    if (list.length >= 2 && alive.length === 1 && list.some((p) => !p.alive)) winner = alive[0];
+  } else {
+    // リセット直後は古いスコアが残っていることがあるので、リセット後に更新された人だけ見る
+    winner = allFightersView().find((p) => p.score >= WIN_SCORE && p.t > lastResetAt);
+  }
   if (winner) {
     winShownForReset = lastResetAt;
     $('winText').textContent = '🏆 ' + winner.name + ' さんの優勝！';
@@ -1048,21 +1183,34 @@ function aimDir() {
 // ---------- 投げる・当たる ----------
 function throwBall(f, dir) {
   const now = Date.now();
-  if (!f || !f.alive || now - f.lastThrowAt < THROW_COOLDOWN) return false;
+  const weapon = weaponOf(f || {});
+  const cool = isBattle() ? weapon.cool * charOf(f || {}).cool : THROW_COOLDOWN;
+  if (!f || !f.alive || now - f.lastThrowAt < cool) return false;
   if (winShownForReset === lastResetAt && mode !== 'lobby') return false;
   f.lastThrowAt = now;
   f.dirX = dir.x; f.dirY = dir.y;
-  const t = {
-    i: makeId('b'), t: now,
-    x: Math.round(f.x + dir.x * (PLAYER_R + 8)),
-    y: Math.round(f.y + dir.y * (PLAYER_R + 8)),
-    vx: Math.round(dir.x * BALL_SPEED),
-    vy: Math.round(dir.y * BALL_SPEED),
-  };
-  f.throws.push(t);
-  if (f.throws.length > 6) f.throws = f.throws.slice(-6);
-  seenThrows.add(t.i);
-  balls.push({ id: t.i, owner: f.id, color: f.color, x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now });
+  const kind = isBattle() ? f.weapon : 'snow';
+  const angles = weapon.scatter ? [-0.22, 0, 0.22] : [0];
+  angles.forEach((a) => {
+    const cos = Math.cos(a), sin = Math.sin(a);
+    const dx = dir.x * cos - dir.y * sin;
+    const dy = dir.x * sin + dir.y * cos;
+    const t = {
+      i: makeId('b'), t: now, k: kind, r: weapon.r, d: weapon.dmg, sl: weapon.slow || 0,
+      x: Math.round(f.x + dx * (PLAYER_R + 8)),
+      y: Math.round(f.y + dy * (PLAYER_R + 8)),
+      vx: Math.round(dx * weapon.speed),
+      vy: Math.round(dy * weapon.speed),
+    };
+    f.throws.push(t);
+    seenThrows.add(t.i);
+    balls.push({
+      id: t.i, owner: f.id, color: f.color, kind, r: weapon.r,
+      dmg: weapon.dmg, slow: weapon.slow || 0,
+      x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now,
+    });
+  });
+  if (f.throws.length > 8) f.throws = f.throws.slice(-8);
   if (f === me || myBots.has(f.id)) requestSend(true);
   return true;
 }
@@ -1077,7 +1225,8 @@ function addSplash(x, y, color) {
 function takeHit(f, ball) {
   const now = Date.now();
   if (!f.alive || now < f.invulnUntil) return false;
-  f.hp -= 1;
+  f.hp -= (ball.dmg || 1);
+  if (ball.slow) f.slowUntil = now + ball.slow;
   f.lastHit = { b: ball.id, by: ball.owner, t: now };
   f.invulnUntil = now + 1000;
   addSplash(f.x, f.y, '#ffffff');
@@ -1086,11 +1235,16 @@ function takeHit(f, ball) {
   f.x = clamp(f.x + d.x * 16, PLAYER_R, W - PLAYER_R);
   f.y = clamp(f.y + d.y * 16, PLAYER_R, H - PLAYER_R);
   if (f.hp <= 0) {
+    f.hp = 0;
     f.alive = false;
     f.deaths += 1;
-    f.respawnAt = now + 2200;
+    f.respawnAt = isBattle() ? Infinity : now + 2200;
     addSplash(f.x, f.y, f.color);
-    if (f === me) showGameStatus('雪だるまになってしまった…少し休んで復活します');
+    if (f === me) {
+      showGameStatus(isBattle()
+        ? 'やられてしまった…観戦中です。最後まで見届けてくださいね'
+        : '雪だるまになってしまった…少し休んで復活します');
+    }
   } else if (f === me) {
     showGameStatus('当たった！ 残り ❤' + f.hp);
   }
@@ -1110,10 +1264,11 @@ function takeHit(f, ball) {
 }
 
 function respawnIfNeeded(f) {
+  if (isBattle()) return;
   const now = Date.now();
   if (!f.alive && now >= f.respawnAt) {
     const s = randomSpawn();
-    f.x = s.x; f.y = s.y; f.hp = 3; f.alive = true; f.vx = 0; f.vy = 0;
+    f.x = s.x; f.y = s.y; f.hp = f.maxHp || 3; f.alive = true; f.vx = 0; f.vy = 0;
     f.invulnUntil = now + 1500;
     requestSend(true);
     updateScoreboard();
@@ -1175,7 +1330,10 @@ function updateMe(dt) {
   if (keys['s'] || keys['arrowdown']) my += 1;
   if (joy.active) { mx += joy.dx; my += joy.dy; }
   const beforeX = me.x, beforeY = me.y;
-  moveFighter(me, mx, my, dt, 225);
+  const mySpeed = (isBattle() ? charOf(me).speed : 225)
+    * (Date.now() < me.slowUntil ? 0.55 : 1);
+  moveFighter(me, mx, my, dt, mySpeed);
+  tryPickup(me);
   if (aiming.active) {
     me.dirX = aiming.dirX; me.dirY = aiming.dirY;
   } else if (mouse.active) {
@@ -1206,7 +1364,10 @@ function updateBots(dt) {
     if (d > 300) { mx = to.x; my = to.y; }
     else if (d < 165) { mx = -to.x * 0.8 + -to.y * bot.ai.strafeDir * 0.6; my = -to.y * 0.8 + to.x * bot.ai.strafeDir * 0.6; }
     else { mx = -to.y * bot.ai.strafeDir; my = to.x * bot.ai.strafeDir; }
-    moveFighter(bot, mx, my, dt, 185);
+    const botSpeed = (isBattle() ? charOf(bot).speed * 0.85 : 185)
+      * (Date.now() < bot.slowUntil ? 0.55 : 1);
+    moveFighter(bot, mx, my, dt, botSpeed);
+    tryPickup(bot);
     bot.dirX = to.x; bot.dirY = to.y;
     if (now >= bot.ai.nextThrow && d < 430) {
       const spread = rand(-0.14, 0.14);
@@ -1285,7 +1446,7 @@ function segDist2(px, py, x1, y1, x2, y2) {
 function updateBalls(dt) {
   const now = Date.now();
   const kept = [];
-  const hitR = PLAYER_R + BALL_R + 3;
+  const hitRFor = (b) => PLAYER_R + (b.r || BALL_R) + 3;
   for (const b of balls) {
     const prevX = b.x, prevY = b.y;
     b.x += b.vx * dt;
@@ -1301,12 +1462,12 @@ function updateBalls(dt) {
     // 自分と自分のCPUへの当たり判定（被害者側が判定する）。
     // 点ではなく軌跡で見るので、速い雪玉がすり抜けない。
     let consumed = false;
-    if (me && b.owner !== me.id && segDist2(me.x, me.y, prevX, prevY, b.x, b.y) < hitR * hitR) {
+    if (me && b.owner !== me.id && segDist2(me.x, me.y, prevX, prevY, b.x, b.y) < hitRFor(b) * hitRFor(b)) {
       consumed = takeHit(me, b);
     }
     if (!consumed) {
       for (const bot of myBots.values()) {
-        if (b.owner !== bot.id && segDist2(bot.x, bot.y, prevX, prevY, b.x, b.y) < hitR * hitR) {
+        if (b.owner !== bot.id && segDist2(bot.x, bot.y, prevX, prevY, b.x, b.y) < hitRFor(b) * hitRFor(b)) {
           consumed = takeHit(bot, b);
           if (consumed) break;
         }
@@ -1387,8 +1548,28 @@ function drawFighter(p) {
   ctx.fillStyle = '#f7fcff';
   ctx.beginPath(); ctx.arc(0, 4, PLAYER_R, 0, 6.29); ctx.fill();
   ctx.strokeStyle = 'rgba(120,170,210,.8)'; ctx.lineWidth = 1.6; ctx.stroke();
+  // キャラの耳
+  if ((isBattle() ? p.char : 'snowman') === 'rabbit') {
+    ctx.fillStyle = '#f7fcff';
+    [-7, 7].forEach((ox) => {
+      ctx.beginPath(); ctx.ellipse(ox, -PLAYER_R * 1.75, 4.5, 13, ox * 0.02, 0, 6.29); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f8bbd0';
+      ctx.beginPath(); ctx.ellipse(ox, -PLAYER_R * 1.75, 2, 8, ox * 0.02, 0, 6.29); ctx.fill();
+      ctx.fillStyle = '#f7fcff';
+    });
+  } else if ((isBattle() ? p.char : 'snowman') === 'bear') {
+    ctx.fillStyle = '#f7fcff';
+    [-10, 10].forEach((ox) => {
+      ctx.beginPath(); ctx.arc(ox, -PLAYER_R * 1.28, 6, 0, 6.29); ctx.fill(); ctx.stroke();
+    });
+  }
   // 頭
+  ctx.fillStyle = (isBattle() ? p.char : 'snowman') === 'penguin' ? '#33566f' : '#f7fcff';
   ctx.beginPath(); ctx.arc(0, -PLAYER_R * 0.78, PLAYER_R * 0.62, 0, 6.29); ctx.fill(); ctx.stroke();
+  if ((isBattle() ? p.char : 'snowman') === 'penguin') {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.ellipse(0, -PLAYER_R * 0.72, PLAYER_R * 0.42, PLAYER_R * 0.48, 0, 0, 6.29); ctx.fill();
+  }
   // 帽子
   ctx.fillStyle = p.color;
   ctx.beginPath(); ctx.arc(0, -PLAYER_R * 0.92, PLAYER_R * 0.64, Math.PI, 0); ctx.fill();
@@ -1404,8 +1585,8 @@ function drawFighter(p) {
   ctx.fillStyle = '#17324a';
   ctx.beginPath(); ctx.arc(-4.5 + ex, -PLAYER_R * 0.82 + ey, 2.1, 0, 6.29); ctx.fill();
   ctx.beginPath(); ctx.arc(4.5 + ex, -PLAYER_R * 0.82 + ey, 2.1, 0, 6.29); ctx.fill();
-  // にんじん鼻
-  ctx.fillStyle = '#e67e22';
+  // にんじん鼻（ペンギンはくちばし）
+  ctx.fillStyle = (isBattle() ? p.char : 'snowman') === 'penguin' ? '#f39c12' : '#e67e22';
   ctx.beginPath();
   ctx.moveTo(ex, -PLAYER_R * 0.72 + ey);
   ctx.lineTo(ex + p.dirX * 9, -PLAYER_R * 0.68 + ey + p.dirY * 4);
@@ -1424,9 +1605,12 @@ function drawFighter(p) {
   ctx.strokeText(label, 0, -PLAYER_R - 22);
   ctx.fillStyle = p.isMe ? '#c0392b' : '#17324a';
   ctx.fillText(label, 0, -PLAYER_R - 22);
-  for (let i = 0; i < 3; i++) {
+  const maxHp = p.maxHp || 3;
+  for (let i = 0; i < maxHp; i++) {
     ctx.fillStyle = i < p.hp ? '#e84393' : 'rgba(160,180,200,.55)';
-    ctx.beginPath(); ctx.arc(-13 + i * 13, -PLAYER_R - 12, 4.4, 0, 6.29); ctx.fill();
+    ctx.beginPath();
+    ctx.arc((i - (maxHp - 1) / 2) * 13, -PLAYER_R - 12, 4.4, 0, 6.29);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -1511,6 +1695,25 @@ function draw() {
       }
       ctx.restore();
     }
+    const item = currentItem();
+    if (item) {
+      const pulse = 1 + Math.sin(Date.now() / 220) * 0.12;
+      ctx.save();
+      ctx.translate(item.x, item.y);
+      ctx.fillStyle = 'rgba(255,214,64,.4)';
+      ctx.beginPath(); ctx.arc(0, 0, 26 * pulse, 0, 6.29); ctx.fill();
+      ctx.fillStyle = '#fff8e1';
+      ctx.beginPath(); ctx.arc(0, 0, 19 * pulse, 0, 6.29); ctx.fill();
+      ctx.strokeStyle = '#f39c12'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.font = '19px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(WEAPONS[item.kind].icon || '❄', 0, 1);
+      ctx.font = 'bold 11px sans-serif';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.strokeText(WEAPONS[item.kind].name, 0, 30);
+      ctx.fillStyle = '#17324a';
+      ctx.fillText(WEAPONS[item.kind].name, 0, 30);
+      ctx.restore();
+    }
     const views = allFightersView().sort((a, b) => a.y - b.y);
     views.forEach(drawFighter);
     // 雪玉（雪原で見失わないよう、大きく・色付きの縁と軌跡で）
@@ -1525,10 +1728,11 @@ function draw() {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
       ctx.globalAlpha = 1;
+      const br = b.r || BALL_R;
       ctx.fillStyle = 'rgba(90,140,180,.35)';
-      ctx.beginPath(); ctx.ellipse(b.x, b.y + 11, BALL_R + 2, 4, 0, 0, 6.29); ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(b.x, b.y, BALL_R + 2.5, 0, 6.29); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(b.x, b.y + 11, br + 2, 4, 0, 0, 6.29); ctx.fill();
+      ctx.fillStyle = (b.kind === 'ice' || b.kind === 'frost') ? '#bfe6fb' : '#ffffff';
+      ctx.beginPath(); ctx.arc(b.x, b.y, br + 2.5, 0, 6.29); ctx.fill();
       ctx.strokeStyle = b.color || '#2e7fb8'; ctx.lineWidth = 3; ctx.stroke();
     });
     // しぶき
@@ -1578,7 +1782,7 @@ function loop(nowMs) {
     updateRemote(dt);
     updateBalls(dt);
     // 投げるボタンのクールダウン表示（変わったときだけ触る）
-    const cooling = !!(me && Date.now() - me.lastThrowAt < THROW_COOLDOWN);
+    const cooling = !!(me && Date.now() - me.lastThrowAt < (isBattle() ? weaponOf(me).cool * charOf(me).cool : THROW_COOLDOWN));
     if (cooling !== lastCooling) {
       lastCooling = cooling;
       throwBtnEl.classList.toggle('cooling', cooling);
