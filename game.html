@@ -34,6 +34,14 @@
     border: 2px solid #b9d4e8; box-shadow: none;
   }
   .stageBtn.selected { background: #2e7fb8; color: #fff; border-color: #1d5a85; }
+  .stageBtn small { display: block; font-size: 11px; font-weight: 700; opacity: .82; margin-top: 2px; }
+  .modeBtn { flex: 1; font-size: 16px; padding: 13px 10px; }
+  .battleBox {
+    margin-top: 12px; padding: 4px 14px 14px; border-radius: 14px;
+    background: #fff7ec; border: 2px solid #f2d5ae;
+  }
+  .battleBox label { color: #8a5a1d; }
+  .weaponList { font-size: 13.5px; line-height: 1.8; color: #5d4a2f; margin-top: 10px; }
   .colorBtn {
     width: 42px; height: 42px; border-radius: 50%; border: 3px solid #fff;
     box-shadow: 0 0 0 2px #b9d4e8; cursor: pointer; padding: 0;
@@ -130,10 +138,13 @@
     <div class="colors" id="colorRow"></div>
     <label>モード（ルームを作る人／練習のときに選べます）</label>
     <div class="stages" id="modeRow"></div>
-    <label>使用キャラ（バトルモード用）</label>
-    <div class="stages" id="charRow"></div>
-    <label>初期武器（バトルモード用）</label>
-    <div class="stages" id="weaponRow"></div>
+    <div id="battleOptions" class="battleBox hidden">
+      <label>使用キャラ</label>
+      <div class="stages" id="charRow"></div>
+      <label>初期武器（最初から使えます）</label>
+      <div class="stages" id="weaponRow"></div>
+      <div class="weaponList" id="pickupList"></div>
+    </div>
     <label>ステージ（ルームを作る人／練習のときに選べます）</label>
     <div class="stages" id="stageRow"></div>
 
@@ -152,14 +163,21 @@
     <div class="divider">調子が悪いとき</div>
     <button id="hardResetBtn" class="ghost">保存データをリセットして読み直す</button>
 
-    <div class="howto">
-      <b>遊び方</b><br>
-      ・雪玉を当てると <b>1点</b>、3回当たると雪だるまになって少し休憩<br>
-      ・雪の砦（まるい雪山）の陰に隠れると雪玉を防げます<br>
-      ・ステージは「いつもの雪原」「氷の湖（滑る）」「雪の森（木が盾になる）」「雪の砦（壁と通路）」から選べます<br>
-      ・<b>クラシック</b>は今までの雪合戦（先に10点）。<b>バトル</b>はキャラと初期武器を選んで、落ちている強い武器を拾いながら戦い、最後まで生き残った人が優勝です<br>
+    <div class="howto" id="howtoClassic">
+      <b>クラシックの遊び方</b><br>
+      ・雪玉を当てると <b>1点</b>、先に10点で優勝<br>
+      ・3回当たると雪だるまになって少し休憩し、復活します<br>
+      ・雪山や木、壁の陰に隠れると雪玉を防げます<br>
       ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
-      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面を押したままドラッグ</b>で雪玉の方向を決めて、離すと投げる
+      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面を押したままドラッグ</b>で方向を決めて、離すと投げる
+    </div>
+    <div class="howto hidden" id="howtoBattle">
+      <b>バトルの遊び方</b><br>
+      ・キャラと初期武器を選んで戦い、<b>最後まで生き残った人が優勝</b>（復活なし、やられたら観戦）<br>
+      ・ステージに落ちている強い武器を拾うと、20秒間使えます<br>
+      ・雪山や木、壁の陰に隠れると雪玉を防げます<br>
+      ・PC：<b>WASD／矢印キー</b>で移動、<b>クリック／スペース</b>で投げる<br>
+      ・スマホ：<b>画面下のスティック</b>で移動、<b>画面を押したままドラッグ</b>で方向を決めて、離すと投げる
     </div>
   </section>
 
@@ -211,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-12';
+const APP_VERSION = 'v2026.12.21-13';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -322,23 +340,23 @@ function onIce(f) {
 }
 // ---------- モード・キャラ・武器（バトルモード） ----------
 const GAME_MODES = {
-  classic: { name: 'クラシック' },
-  battle: { name: 'バトル' },
+  classic: { name: 'クラシック', desc: '先に10点・復活あり' },
+  battle: { name: 'バトル', desc: 'キャラ＆武器・生き残り' },
 };
 const CHARACTERS = {
-  snowman: { name: '⛄ 雪だるま', hp: 3, speed: 225, cool: 1 },
-  penguin: { name: '🐧 ペンギン', hp: 2, speed: 268, cool: 1 },
-  bear: { name: '🐻‍❄️ シロクマ', hp: 5, speed: 192, cool: 1.15 },
-  rabbit: { name: '🐰 雪うさぎ', hp: 3, speed: 238, cool: 0.62 },
+  snowman: { name: '⛄ 雪だるま', desc: 'HP3・速さ標準・バランス型', hp: 3, speed: 225, cool: 1 },
+  penguin: { name: '🐧 ペンギン', desc: 'HP2・足が速い', hp: 2, speed: 268, cool: 1 },
+  bear: { name: '🐻‍❄️ シロクマ', desc: 'HP5・足は遅い・投げる間隔やや長め', hp: 5, speed: 192, cool: 1.15 },
+  rabbit: { name: '🐰 雪うさぎ', desc: 'HP3・投げる間隔が短い', hp: 3, speed: 238, cool: 0.62 },
 };
 const WEAPONS = {
-  snow: { name: '雪玉', cool: 550, speed: 540, r: 7, dmg: 1 },
-  small: { name: '小雪玉', cool: 330, speed: 585, r: 5, dmg: 1 },
-  ice: { name: '氷玉', cool: 720, speed: 500, r: 7, dmg: 1, slow: 1800 },
-  rapid: { name: '連射小雪玉', cool: 185, speed: 600, r: 5, dmg: 1, pickup: true, icon: '✨' },
-  scatter: { name: '散弾雪玉', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
-  big: { name: '大玉', cool: 950, speed: 430, r: 14, dmg: 2, pickup: true, icon: '🔵' },
-  frost: { name: '凍結玉', cool: 620, speed: 520, r: 8, dmg: 1, slow: 3600, pickup: true, icon: '🧊' },
+  snow: { name: '雪玉', desc: '標準の大きさと速さ', cool: 550, speed: 540, r: 7, dmg: 1 },
+  small: { name: '小雪玉', desc: '小さいけど連射できる', cool: 330, speed: 585, r: 5, dmg: 1 },
+  ice: { name: '氷玉', desc: '当たると相手が少し遅くなる', cool: 720, speed: 500, r: 7, dmg: 1, slow: 1800 },
+  rapid: { name: '連射小雪玉', desc: 'ものすごく速く連射できる', cool: 185, speed: 600, r: 5, dmg: 1, pickup: true, icon: '✨' },
+  scatter: { name: '散弾雪玉', desc: '3方向に一度に投げる', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
+  big: { name: '大玉', desc: '大きくて遅い・2ダメージ', cool: 950, speed: 430, r: 14, dmg: 2, pickup: true, icon: '🔵' },
+  frost: { name: '凍結玉', desc: '当たると相手がしばらく遅くなる', cool: 620, speed: 520, r: 8, dmg: 1, slow: 3600, pickup: true, icon: '🧊' },
 };
 let gameMode = 'classic';
 let selectedMode = localStorage.getItem('snow_mode');
@@ -450,8 +468,14 @@ function makeChoiceRow(elId, options, selected, storageKey, onSelect) {
   const row = $(elId);
   Object.keys(options).forEach((id) => {
     const b = document.createElement('button');
-    b.className = 'stageBtn' + (id === selected ? ' selected' : '');
+    b.className = 'stageBtn' + (elId === 'modeRow' ? ' modeBtn' : '')
+      + (id === selected ? ' selected' : '');
     b.textContent = options[id].name;
+    if (options[id].desc) {
+      const small = document.createElement('small');
+      small.textContent = options[id].desc;
+      b.appendChild(small);
+    }
     b.onclick = () => {
       localStorage.setItem(storageKey, id);
       row.querySelectorAll('.stageBtn').forEach((el) => el.classList.remove('selected'));
@@ -461,11 +485,24 @@ function makeChoiceRow(elId, options, selected, storageKey, onSelect) {
     row.appendChild(b);
   });
 }
-makeChoiceRow('modeRow', GAME_MODES, selectedMode, 'snow_mode', (id) => { selectedMode = id; });
+function updateLobbyMode() {
+  const battle = selectedMode === 'battle';
+  $('battleOptions').classList.toggle('hidden', !battle);
+  $('howtoClassic').classList.toggle('hidden', battle);
+  $('howtoBattle').classList.toggle('hidden', !battle);
+}
+makeChoiceRow('modeRow', GAME_MODES, selectedMode, 'snow_mode', (id) => {
+  selectedMode = id;
+  updateLobbyMode();
+});
 makeChoiceRow('charRow', CHARACTERS, selectedChar, 'snow_char', (id) => { selectedChar = id; });
 makeChoiceRow('weaponRow',
   Object.fromEntries(Object.entries(WEAPONS).filter(([, w]) => !w.pickup)),
   selectedWeapon, 'snow_weapon', (id) => { selectedWeapon = id; });
+$('pickupList').innerHTML = '<b>落ちている武器（拾うと20秒）</b><br>'
+  + Object.values(WEAPONS).filter((w) => w.pickup)
+    .map((w) => w.icon + ' ' + w.name + '：' + w.desc).join('<br>');
+updateLobbyMode();
 const stageRow = $('stageRow');
 Object.keys(STAGES).forEach((id) => {
   const b = document.createElement('button');
@@ -1747,10 +1784,12 @@ function draw() {
     if (me && !me.alive) {
       ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center';
       ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255,255,255,.9)';
-      const sec = Math.max(0, (me.respawnAt - now) / 1000).toFixed(1);
-      ctx.strokeText('復活まで ' + sec + ' 秒…', W / 2, 70);
+      const label = isBattle()
+        ? '観戦中…最後まで見届けよう'
+        : '復活まで ' + Math.max(0, (me.respawnAt - now) / 1000).toFixed(1) + ' 秒…';
+      ctx.strokeText(label, W / 2, 70);
       ctx.fillStyle = '#27567d';
-      ctx.fillText('復活まで ' + sec + ' 秒…', W / 2, 70);
+      ctx.fillText(label, W / 2, 70);
     }
   }
 
