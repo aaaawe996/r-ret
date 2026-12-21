@@ -229,7 +229,7 @@
 </div>
 
 <script type="module">
-const APP_VERSION = 'v2026.12.21-16';
+const APP_VERSION = 'v2026.12.21-17';
 document.getElementById('version').textContent = APP_VERSION;
 
 // 同期は Realtime Database を使う（Firestoreは書き込み回数の無料枠が
@@ -358,6 +358,7 @@ const WEAPONS = {
   scatter: { name: '散弾雪玉', desc: '3方向に一度に投げる', cool: 850, speed: 540, r: 6, dmg: 1, scatter: 3, pickup: true, icon: '💥' },
   big: { name: '大玉', desc: '大きくて遅い・2ダメージ', cool: 950, speed: 430, r: 14, dmg: 2, pickup: true, icon: '🔵' },
   frost: { name: '凍結玉', desc: '当たると相手がしばらく遅くなる', cool: 620, speed: 520, r: 8, dmg: 1, slow: 3600, pickup: true, icon: '🧊' },
+  knock: { name: 'ノックバック玉', desc: '当たると相手を大きく吹き飛ばす', cool: 800, speed: 520, r: 8, dmg: 1, knock: 120, pickup: true, icon: '💨' },
 };
 let gameMode = 'classic';
 let selectedMode = localStorage.getItem('snow_mode');
@@ -897,7 +898,7 @@ function applySnapshot(snapshot) {
       } else {
         balls.push({
           id: t.i, owner: id, color: e.c || '#2e7fb8',
-          kind: t.k || 'snow', r: t.r || BALL_R, dmg: t.d || 1, slow: t.sl || 0,
+          kind: t.k || 'snow', r: t.r || BALL_R, dmg: t.d || 1, slow: t.sl || 0, knock: t.kn || 0,
           x: sx, y: sy,
           vx: t.vx, vy: t.vy, born: now - age,
         });
@@ -1240,7 +1241,7 @@ function throwBall(f, dir) {
     const dx = dir.x * cos - dir.y * sin;
     const dy = dir.x * sin + dir.y * cos;
     const t = {
-      i: makeId('b'), t: now, k: kind, r: weapon.r, d: weapon.dmg, sl: weapon.slow || 0,
+      i: makeId('b'), t: now, k: kind, r: weapon.r, d: weapon.dmg, sl: weapon.slow || 0, kn: weapon.knock || 0,
       x: Math.round(f.x + dx * (PLAYER_R + 8)),
       y: Math.round(f.y + dy * (PLAYER_R + 8)),
       vx: Math.round(dx * weapon.speed),
@@ -1250,7 +1251,7 @@ function throwBall(f, dir) {
     seenThrows.add(t.i);
     balls.push({
       id: t.i, owner: f.id, color: f.color, kind, r: weapon.r,
-      dmg: weapon.dmg, slow: weapon.slow || 0,
+      dmg: weapon.dmg, slow: weapon.slow || 0, knock: weapon.knock || 0,
       x: t.x, y: t.y, vx: t.vx, vy: t.vy, born: now,
     });
   });
@@ -1276,8 +1277,17 @@ function takeHit(f, ball) {
   addSplash(f.x, f.y, '#ffffff');
   // ノックバック
   const d = norm(ball.vx, ball.vy);
-  f.x = clamp(f.x + d.x * 16, PLAYER_R, W - PLAYER_R);
-  f.y = clamp(f.y + d.y * 16, PLAYER_R, H - PLAYER_R);
+  const knockDist = ball.knock || 16;
+  for (let moved = 0; moved < knockDist; moved += 8) {
+    const step = Math.min(8, knockDist - moved);
+    const nx = clamp(f.x + d.x * step, PLAYER_R, W - PLAYER_R);
+    const ny = clamp(f.y + d.y * step, PLAYER_R, H - PLAYER_R);
+    const blocked = stage().walls.some((w) => nx > w.x - PLAYER_R + 4 && nx < w.x + w.w + PLAYER_R - 4
+        && ny > w.y - PLAYER_R + 4 && ny < w.y + w.h + PLAYER_R - 4)
+      || stage().obstacles.some((o) => dist2(nx, ny, o.x, o.y) < (o.r + PLAYER_R - 4) * (o.r + PLAYER_R - 4));
+    if (blocked) break;
+    f.x = nx; f.y = ny;
+  }
   if (f.hp <= 0) {
     f.hp = 0;
     f.alive = false;
